@@ -866,10 +866,10 @@ body.notpl .jt-help { display: none; }
           </div>
         </div>
         <div id="an-sim" class="an-sec" hidden>
-          <div class="card"><div class="headrow" style="margin-bottom:10px"><h3 style="margin:0">Stop loss simulator</h3><div class="right"><label class="mut" for="sl-f">Your pick</label><input type="range" id="sl-f" min="10" max="100" step="5" value="50"><span class="num" id="sl-fv">50%</span></div></div>
-            <p class="hint" style="margin:0 0 10px">What your closed trades would have made with a tighter stop, same size. A trade counts as stopped out if price went that far against it.</p><div class="tbl-wrap" id="sim-sl"></div></div>
-          <div class="card"><div class="headrow" style="margin-bottom:10px"><h3 style="margin:0">Risk to reward simulator</h3><div class="right"><label class="mut" for="rr-k">Your pick</label><input type="number" class="ctl" id="rr-k" min="0.5" step="0.5" value="2.5" style="width:80px"><span class="mut">R</span></div></div>
-            <p class="hint" style="margin:0 0 10px">What your trades would have made with a fixed target. A trade counts as hitting the target if price reached it while the trade was open; otherwise it keeps its real result.</p><div class="tbl-wrap" id="sim-rr"></div></div>
+          <div class="card"><div class="headrow" style="margin-bottom:10px"><h3 style="margin:0">Stop loss simulator</h3><div class="right"><label class="mut" for="sl-f">Your pick</label><input type="number" class="ctl" id="sl-f" min="0.25" step="any" value="50" inputmode="decimal" style="width:80px"><select class="ctl" id="sl-u" aria-label="Stop loss in"><option value="pct">% of my stop</option><option value="pts">points</option></select></div></div>
+            <p class="hint" style="margin:0 0 10px">Replays the real price after each of your entries with a different stop, same size and same take profit, until the stop or target is hit. Tighter or wider both work.</p><div class="tbl-wrap" id="sim-sl"></div></div>
+          <div class="card"><div class="headrow" style="margin-bottom:10px"><h3 style="margin:0">Risk to reward simulator</h3><div class="right"><label class="mut" for="rr-k">Your pick</label><input type="number" class="ctl" id="rr-k" min="0.1" step="any" value="2.5" inputmode="decimal" style="width:80px"><span class="mut">R</span><label class="mut" style="margin-left:6px"><input type="checkbox" id="rr-sl"> with my stop pick</label></div></div>
+            <p class="hint" style="margin:0 0 10px">Replays the real price after each of your entries with a fixed target (1R = your stop), as if you left the stop and target alone, until one is hit. Tick "with my stop pick" to use the stop from the simulator above too.</p><div class="tbl-wrap" id="sim-rr"></div></div>
           <div class="card"><h3>Monte Carlo</h3>
             <p class="hint" style="margin:0 0 10px">Plays out thousands of random futures using your win rate and average win and loss. Filled in from your trades; change any number and press Run.</p>
             <form class="mc-form" id="mc-form">
@@ -3504,18 +3504,40 @@ function simOutcome(trades, fn) {
   return { net, wr: trades.length ? w / trades.length : 0, pf: gl ? gp / gl : (gp ? Infinity : 0) };
 }
 const pfTxt = (v) => v === Infinity ? '∞' : v ? v.toFixed(2) : '–';
+/* Replay real bars after the entry with a fixed stop and target (same rules as the replay: checks start the bar after the fill, stop wins a tie, stop fills at its price). Null when there is no price data for the trade. */
+function replayTrade(t, sl, tp) {
+  const D = DATA[t.sym]; if (!D || !D.t.length || !INSTR[t.sym]) return null;
+  let i = idxAtOrBefore(t.sym, t.openT); if (i < 0 || D.t[i] < t.openT - 3600) return null;
+  if (t.entry < D.l[i] - 2 || t.entry > D.h[i] + 2) return null;   // prices don't match this data (other contract / adjustment)
+  const end = t.openT + 14 * 86400, n = D.t.length; let px = null;
+  for (i++; i < n && D.t[i] <= end; i++) {
+    const o = D.o[i], h = D.h[i], l = D.l[i];
+    if (sl != null && (t.side > 0 ? l <= sl : h >= sl)) { px = sl; break; }
+    if (tp != null && (t.side > 0 ? h >= tp : l <= tp)) { px = t.side > 0 ? Math.max(tp, o) : Math.min(tp, o); break; }
+  }
+  if (px == null) { if (i - 1 < 0 || D.t[i - 1] <= t.openT) return null; px = D.c[i - 1]; }   // neither hit in 14 days: close there
+  return t.side * (px - t.entry) * t.qty * INSTR[t.sym].pv - (t.fees || 0);
+}
 function renderSim(trades) {
-  const withR = trades.filter(t => riskPts(t) > 0 && hasX(t)), pv = (t) => INSTR[t.sym] ? INSTR[t.sym].pv : 1, base = simOutcome(withR, t => t.pnl);
+  const withR = trades.filter(t => riskPts(t) > 0), pv = (t) => INSTR[t.sym] ? INSTR[t.sym].pv : 1, base = simOutcome(withR, t => t.pnl);
   const row = (label, o, hl) => `<tr${hl ? ' class="hl"' : ''}><td>${label}</td><td class="num ${cls(o.net)}">${fmtUsd(o.net)}</td><td class="num ${cls(o.net - base.net)}">${fmtUsd(o.net - base.net)}</td><td class="num">${(o.wr * 100).toFixed(0)}%</td><td class="num">${pfTxt(o.pf)}</td></tr>`;
   const head = '<table class="grid"><thead><tr><th></th><th class="num">Net P&amp;L</th><th class="num">vs actual</th><th class="num">Win rate</th><th class="num">Profit factor</th></tr></thead><tbody>';
   if (!withR.length) { $('#sim-sl').innerHTML = $('#sim-rr').innerHTML = '<div class="empty">Close some trades that had a stop loss to use the simulators.</div>'; }
   else {
-    const f = +$('#sl-f').value / 100; $('#sl-fv').textContent = Math.round(f * 100) + '%';
-    const slSim = (k) => simOutcome(withR, t => { const nr = riskPts(t) * k; return t.mae >= nr ? -nr * t.qty * pv(t) - t.fees : t.pnl; });
-    $('#sim-sl').innerHTML = head + row('Your actual trades', base) + [.25, .5, .75].map(k => row(`Stop at ${k * 100}% of the distance`, slSim(k))).join('') + row(`Your pick: ${Math.round(f * 100)}%`, slSim(f), true) + '</tbody></table>';
-    const rrSim = (k) => simOutcome(withR, t => t.mfe >= riskPts(t) * k ? riskPts(t) * k * t.qty * pv(t) - t.fees : t.pnl);
-    const kk = +$('#rr-k').value || 2;
-    $('#sim-rr').innerHTML = head + row('Your actual trades', base) + [1, 1.5, 2, 3, 4].map(k => row(`Target at ${k}R`, rrSim(k))).join('') + row(`Your pick: ${kk}R`, rrSim(kk), true) + '</tbody></table>';
+    // a trade with no price data here falls back to how far it went while it was open
+    const sim = (t, sl, tp, dist) => { const r = replayTrade(t, sl, tp); if (r != null) return r;
+      if (!hasX(t)) return t.pnl; const tpd = tp != null ? Math.abs(tp - t.entry) : Infinity;
+      if (t.mae >= dist) return -dist * t.qty * pv(t) - (t.fees || 0); if (t.mfe >= tpd) return tpd * t.qty * pv(t) - (t.fees || 0); return t.pnl; };
+    const slU = $('#sl-u').value, raw = Math.abs(+$('#sl-f').value) || (slU === 'pts' ? 20 : 50);
+    const distOf = (t, kind, v) => kind === 'pts' ? v : riskPts(t) * v / 100;
+    const slAt = (t, d) => t.entry - t.side * d;
+    const slSim = (kind, v) => simOutcome(withR, t => { const d = distOf(t, kind, v); return sim(t, slAt(t, d), t.tp, d); });
+    const nm = (kind, v) => kind === 'pts' ? `${+v.toFixed(2)} point stop` : `Stop at ${+v.toFixed(1)}% of the distance`;
+    $('#sim-sl').innerHTML = head + row('Your actual trades', base) + [50, 75, 150, 200].map(k => row(nm('pct', k), slSim('pct', k))).join('') + row(`Your pick: ${slU === 'pts' ? +raw.toFixed(2) + ' points' : +raw.toFixed(1) + '%'}`, slSim(slU, raw), true) + '</tbody></table>';
+    const useSl = $('#rr-sl').checked;
+    const rrSim = (k) => simOutcome(withR, t => { const d = useSl ? distOf(t, slU, raw) : riskPts(t); return sim(t, slAt(t, d), t.entry + t.side * d * k, d); });
+    const kk = Math.abs(+$('#rr-k').value) || 2;
+    $('#sim-rr').innerHTML = head + row('Your actual trades', base) + [1, 1.5, 2, 3, 4].map(k => row(`Target at ${k}R`, rrSim(k))).join('') + row(`Your pick: ${+kk.toFixed(2)}R${useSl ? ' · stop ' + (slU === 'pts' ? +raw.toFixed(2) + ' points' : +raw.toFixed(1) + '%') : ''}`, rrSim(kk), true) + '</tbody></table>';
   }
   // prefill Monte Carlo from the filtered trades the first time
   const mc = $('#mc-form');
@@ -4594,7 +4616,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-29-109';
+const BUILD = '2026-11-29-110';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5467,7 +5489,8 @@ for (const id of ['#af-sym', '#af-side', '#af-out', '#af-day', '#af-from', '#af-
 $('#af-be').addEventListener('input', () => { SET().beTh = Math.max(0, +$('#af-be').value || 0); save(); renderAnalytics(); });
 $('#af-clear').addEventListener('click', () => { for (const id of ['#af-sym', '#af-side', '#af-out', '#af-day', '#af-from', '#af-to', '#af-tag']) $(id).value = ''; calMonth = null; $('#mc-form').dataset.filled = ''; renderAnalytics(); });
 $('#dd-unit').addEventListener('change', renderAnalytics);
-$('#sl-f').addEventListener('input', renderAnalytics);
+for (const id of ['#sl-f', '#sl-u', '#rr-sl']) { $(id).addEventListener('input', renderAnalytics); $(id).addEventListener('change', renderAnalytics); }
+$('#rr-k').addEventListener('change', renderAnalytics);
 $('#rr-k').addEventListener('input', renderAnalytics);
 $('#mc-form').addEventListener('submit', e => { e.preventDefault(); runMC(); });
 $('#ns-form').addEventListener('submit', e => {
