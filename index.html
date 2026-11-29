@@ -941,7 +941,7 @@ body.notpl .jt-help { display: none; }
         <div class="card">
           <h3>Voice notes</h3>
           <label class="mut" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="jtpl-on"> Fill my notes into my journal template (Bias, Idea, DOL, Trigger…). Off: notes are written down as you say them.</label>
-          <p class="note" id="vk-status"></p>
+          <p class="note" id="vk-status"></p><p class="note" id="vk-wait" hidden></p>
           <div class="headrow" style="margin-top:10px"><input class="ctl" id="vk-in" type="password" autocomplete="off" placeholder="Optional: your own OpenAI key (starts with sk-)" aria-label="OpenAI key" style="flex:1;min-width:220px"><button class="btn primary" id="vk-save">Save</button><button class="btn" id="vk-del">Remove</button></div>
         </div>
         <div class="card" id="js-card">
@@ -4584,12 +4584,13 @@ $('#lt-mic').addEventListener('click', async () => {
   if (ltRec) { const L = ltRec; ltRec = null; $('#lt-mic span').textContent = 'Finishing…'; $('#lt-live').textContent = L.cloud ? 'Writing down what you said…' : 'Catching your last words…'; const said = await L.finish(); ltStopRec(); ltApply(said); if (L.failed) $('#lt-live').textContent = L.failed; return; }
   const L = listen((x, st) => { $('#lt-live').textContent = st || '“' + x.slice(-90) + '”'; }, (why) => { ltStopRec(); $('#lt-notes').focus(); $('#lt-live').textContent = why === 'loop' ? 'The microphone kept stopping. Tap Speak your notes to try again, or tap the microphone key on the keyboard to dictate.' : 'The microphone isn\'t allowed here. Tap the microphone key on the keyboard to dictate, then tap Tidy up notes.'; });
   if (!L) { $('#lt-notes').focus(); $('#lt-live').textContent = 'Voice isn\'t available here. Tap the microphone key on the keyboard to dictate, then tap Tidy up notes.'; return; }
-  ltRec = L; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
+  ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-29-108';
+const BUILD = '2026-11-29-109';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
+  if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
   try {
     const last = +(sessionStorage.getItem('tapeUpd') || 0); if (Date.now() - last < 30000) return;
     const txt = await fetch(location.pathname + '?nc=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
@@ -4613,7 +4614,7 @@ function voiceTarget() { const sess = S(), p = sess.positions.slice().sort((a, b
 function voiceStart() {
   const L = listen((x, st) => { $('#vp-txt').textContent = st || '“' + x.trim().slice(-70) + '”'; }, (why) => { voiceStop(false); if (why === 'loop') toast('The microphone kept stopping, so I stopped it. Tap the mic to try again.'); else { micBlocked = true; micHelp(); } });
   if (!L) { const tg = voiceTarget(); if (tg.kind === 'trade') { openJournal(tg.x.id); setTimeout(() => $('#tj-mic').click(), 50); } else toast('Voice isn\'t available in this browser. Try Safari or Chrome.'); return; }
-  vrec = L; const tg = voiceTarget(); vrecAt = { sess: S(), tg, t: S().cursorT, gen: vnGen }; $('#vp-txt').textContent = tg.kind === 'pos' ? 'Listening… talk about this trade' : tg.kind === 'trade' ? 'Listening… talk about your last trade' : 'Listening… talk about your trade idea';
+  vrec = L; const tg = voiceTarget(); vrecAt = { sess: S(), tg, t: S().cursorT, gen: vnGen }; L.dest = { k: 'chart', sess: S().id, tg: { kind: tg.kind, id: tg.x ? tg.x.id : null }, tAt: S().cursorT }; $('#vp-txt').textContent = tg.kind === 'pos' ? 'Listening… talk about this trade' : tg.kind === 'trade' ? 'Listening… talk about your last trade' : 'Listening… talk about your trade idea';
   $('#vpill').hidden = false; $('#b-voice').classList.add('rec'); $('#b-voice').setAttribute('aria-pressed', 'true');
 }
 async function voiceStop(keep) {
@@ -4626,23 +4627,29 @@ async function voiceStop(keep) {
   if (!at || (at.gen === vnGen && sess === S())) { tg = voiceTarget(); tAt = sess.cursorT; }
   else { tg = at.tg; tAt = at.t; const day = dayOf(at.t);
     if (tg.kind === 'next') { const tr = sess.trades.filter(z => dayOf(z.closeT) === day && z.closeT >= at.t).sort((a, b) => b.closeT - a.closeT)[0]; if (tr) tg = { kind: 'trade', x: tr }; } }
-  const genDone = vnGen;
+  const genDone = vnGen; L.dest = { k: 'chart', sess: sess.id, tg: { kind: tg.kind, id: tg.x ? tg.x.id : null }, tAt };   // if it can't be written down now, it is saved with this and goes here later
   $('#vp-txt').textContent = (L.cloud ? 'Writing down what you said…' : 'Saving… catching your last words'); const said = (await L.finish()).trim(); if (!vrec) vpillOff();
   if (!said) { if (!L.failed) toast('I didn\'t hear anything, so nothing was saved.'); return; }
   if (tg.kind === 'pos' && !sess.positions.includes(tg.x)) { const tr = sess.trades.find(z => z.id === tg.x.id); tg = tr ? { kind: 'trade', x: tr } : { kind: 'next' }; }   // the trade closed meanwhile
   if (tg.kind === 'next' && (vnGen !== genDone || (at && at.gen !== vnGen))) { const day = dayOf(tAt), L2 = sess.noTrade = sess.noTrade || []; let nt = L2.find(x => x.day === day);   // that day ended with no trade: the notes stay with it
     if (!nt) { nt = { id: 'N' + uid(), day, t: tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; }
+  voicePut(sess, tg, tAt, said, false);
+}
+/* Puts what you said onto a trade, a no-trade day or your next trade's notes (quiet: a saved recording written down later; returns where it went) */
+function voicePut(sess, tg, tAt, said, quiet) {
+  const nm = tradeName; let where = '';
   (sess.voiceLog = sess.voiceLog || []).push({ t: tAt, at: Date.now(), txt: fixTerms(said), to: tg.x ? tg.x.id : null });
   const end = (x) => /[.!?]$/.test(x) ? x : x + '.', add = (old) => old ? end(old.trim()) + '\n' + end(said) : end(said), cnt = (x) => (x.match(/[.!?](\s|$)/g) || []).length;
-  if (tg.kind === 'pos') { tg.x.said = add(tg.x.said); tg.x.notes = addNotes(tg.x.notes, said, tg.x); tg.x.nNotes = (tg.x.nNotes || 0) + 1; toast(`Note ${tg.x.nNotes} saved to your ${nm(tg.x)} trade. Tap the mic again any time to add more.`); }
-  else if (tg.kind === 'trade') { const t = tg.x; t.said = add(t.said); t.nNotes = (t.nNotes || 0) + 1; t.notes = addNotes(t.notes || '', said, t); toast(`Note ${t.nNotes} saved to your ${nm(t)} trade. Tap the mic again any time to add more.`); if (view === 'trades') renderTrades(); }
-  else if (tg.kind === 'nt') { tg.x.said = add(tg.x.said); tg.x.notes = addNotes(tg.x.notes, said, null); toast(tg.x.day === dayOf(S().cursorT) ? 'Note saved to today\'s no-trade day.' : `Note saved to the no-trade day ${fmtDay(tg.x.day)}.`); if (view === 'trades') renderTrades(); }
-  else { sess.ideaSaid = add(sess.ideaSaid); sess.idea = addNotes(sess.idea, said, null); toast(`Note ${sess.voiceLog.filter(v => dayOf(v.t) === dayOf(sess.cursorT)).length} for today saved. It goes with your next trade, and every note is kept in the day's log.`); }
+  if (tg.kind === 'pos') { tg.x.said = add(tg.x.said); tg.x.notes = addNotes(tg.x.notes, said, tg.x); tg.x.nNotes = (tg.x.nNotes || 0) + 1; where = `your ${nm(tg.x)} trade`; if (!quiet) toast(`Note ${tg.x.nNotes} saved to your ${nm(tg.x)} trade. Tap the mic again any time to add more.`); }
+  else if (tg.kind === 'trade') { const t = tg.x; t.said = add(t.said); t.nNotes = (t.nNotes || 0) + 1; t.notes = addNotes(t.notes || '', said, t); where = `your ${nm(t)} trade`; if (!quiet) toast(`Note ${t.nNotes} saved to your ${nm(t)} trade. Tap the mic again any time to add more.`); if (view === 'trades') renderTrades(); }
+  else if (tg.kind === 'nt') { tg.x.said = add(tg.x.said); tg.x.notes = addNotes(tg.x.notes, said, null); where = `the no-trade day ${fmtDay(tg.x.day)}`; if (!quiet) toast(tg.x.day === dayOf(S().cursorT) ? 'Note saved to today\'s no-trade day.' : `Note saved to the no-trade day ${fmtDay(tg.x.day)}.`); if (view === 'trades') renderTrades(); }
+  else { sess.ideaSaid = add(sess.ideaSaid); sess.idea = addNotes(sess.idea, said, null); where = 'your next trade'; if (!quiet) toast(`Note ${sess.voiceLog.filter(v => dayOf(v.t) === dayOf(sess.cursorT)).length} for today saved. It goes with your next trade, and every note is kept in the day's log.`); }
   save();
   // then the better summary, written from everything you said
   if (tg.kind === 'next') btAiFill(() => sess.idea, v => { sess.idea = v; save(); }, null);
   else if (tg.kind === 'nt') btAiFill(() => tg.x.notes, v => { tg.x.notes = v; save(); if (tjTrade === tg.x && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, null);
   else btAiFill(() => tg.x.notes, v => { tg.x.notes = v; save(); if (tjTrade === tg.x && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, tg.x);
+  return where;
 }
 /* A new session (next New York, London or Asia open, or a new day): notes for the next trade start empty again */
 let vnDay = null;
@@ -4869,24 +4876,88 @@ async function transcribe(blob) {
     throw new Error(r.status === 401 ? (own ? 'the voice key wasn\'t accepted. Check it in Sessions > Voice notes.' : 'the shared mic refused it.') : r.status === 429 ? (own ? 'the OpenAI account has no credit left. Add credit at platform.openai.com > Billing.' : (m || 'the shared mic is out of credit for now.')) : 'the speech service said: ' + (m || 'error ' + r.status)); }
   return String((await r.json()).text || '').trim();
 }
-let lastTake = null;   // the last recording, kept so a failed upload can be tried again
+/* 2026-11-29: a recording is never lost. It is saved on this device (IndexedDB, as 'rec~<id>') while you talk and when you tap Done,
+   together with where its notes belong. If it can't be written down (no connection, the shared mic's daily limit, the app closed or
+   updated meanwhile) it stays saved and is tried again by itself (when the app opens, when you come back to it, every few minutes)
+   until it works, and then goes onto the same trade or day. Nothing is removed until its words are in your journal. */
+const REC_P = 'rec~', recBusy = new Set();
+async function recKeys() { try { const db = await idb(); return await new Promise(res => { const rq = db.transaction('shots').objectStore('shots').getAllKeys(IDBKeyRange.bound(REC_P, REC_P + '\uffff')); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]); }); } catch (e) { return []; } }
+async function recSave(L, done, extra) { if (!L.chunks.length) return; const blob = new Blob(L.chunks, { type: L.type });
+  const R = Object.assign({ id: L.id, at: L.t0, upd: Date.now(), dest: L.dest || null, type: blob.type, buf: await blob.arrayBuffer(), done: !!done, tries: 0 }, extra || {});
+  await shotPut(REC_P + L.id, R); }
 function cloudListen(onText, onFatal) {
-  const L = { cloud: true, on: true, chunks: [] }, t0 = Date.now(); let mr = null, stream = null, tick = 0;
+  const L = { cloud: true, on: true, chunks: [], id: Date.now().toString(36) + uid(), t0: Date.now(), dest: null }, t0 = L.t0; let mr = null, stream = null, tick = 0, saving = false, savedN = 0;
+  recBusy.add(L.id);
   const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+  L.type = mime || 'audio/webm';
   const tracksOff = () => { clearInterval(tick); try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {} };
-  const show = () => { const sec = Math.round((Date.now() - t0) / 1000); onText && onText('', `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · tap Done when you've finished`); };
+  const keep = async () => { if (saving || !L.on || L.chunks.length === savedN) return; saving = true; const n = L.chunks.length; try { await recSave(L, false); savedN = n; } catch (e) {} saving = false; };   // what you've said so far is on the device every 15 s
+  const show = () => { const sec = Math.round((Date.now() - t0) / 1000); onText && onText('', `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · tap Done when you've finished`); if (sec && sec % 15 === 0) keep(); };
   L.ready = navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { stream = st; if (!L.on) return tracksOff();
-    mr = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); mr.ondataavailable = (e) => { if (e.data && e.data.size) L.chunks.push(e.data); }; mr.start(1000); show(); tick = setInterval(show, 1000);
-  }).catch((e) => { L.on = false; tracksOff(); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
+    mr = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); L.type = mr.mimeType || L.type; mr.ondataavailable = (e) => { if (e.data && e.data.size) L.chunks.push(e.data); }; mr.start(1000); show(); tick = setInterval(show, 1000);
+  }).catch((e) => { L.on = false; tracksOff(); recBusy.delete(L.id); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
   const stopMr = () => new Promise(res => { if (!mr || mr.state === 'inactive') return res(); mr.onstop = () => res(); try { mr.stop(); } catch (e) { res(); } });
-  L.finish = async () => { L.on = false; try { await L.ready; } catch (e) {} await stopMr(); tracksOff(); if (!L.chunks.length) return '';
-    const blob = new Blob(L.chunks, { type: (mr && mr.mimeType) || mime || 'audio/webm' }), prev = lastTake; lastTake = blob;
-    try { const before = prev ? await transcribe(prev) : ''; const t = fixTerms((before ? before + ' ' : '') + await transcribe(blob)); lastTake = null; return t; }
-    catch (e) { L.failed = 'Your note wasn\'t written down: ' + (e.message || 'no connection.') + ' Your recording is kept and goes in with your next one.'; toast(L.failed); return ''; } };
-  L.cancel = () => { L.on = false; stopMr(); tracksOff(); };
+  L.finish = async () => { L.on = false; try { await L.ready; } catch (e) {} await stopMr(); tracksOff();
+    if (!L.chunks.length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
+    try { await recSave(L, true); } catch (e) {}   // saved with where it goes BEFORE it is sent
+    const blob = new Blob(L.chunks, { type: L.type });
+    try { const t = fixTerms(await transcribe(blob)); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
+    catch (e) { L.failed = 'Your note couldn\'t be written down yet: ' + (e.message || 'no connection.') + ' It is saved on this device and will be written down by itself onto the same trade as soon as it can.';
+      try { await recSave(L, true, { tries: 1, why: e.message || 'no connection' }); } catch (e2) {}
+      recBusy.delete(L.id); toast(L.failed); recMeta(); recSoon(3 * 60000); return ''; } };
+  L.cancel = () => { L.on = false; stopMr(); tracksOff(); recBusy.delete(L.id); shotDel(REC_P + L.id); };   // you tapped cancel: nothing kept
   L.text = () => '';
   return L;
 }
+/* Saved recordings: where each one goes, when it's finally written down */
+const tradeName = (x) => `${x.side > 0 ? 'long' : 'short'} ${x.sym}`;
+function recApply(d, said) {
+  if (!d || !store) return '';
+  if (d.k === 'live') { if (ltDraft && ltDraft.id === d.id && !$('#ltedit').hidden) { ltApply(said); return 'the live trade you have open'; }
+    const t = LIVE().trades.find(z => z.id === d.id); if (!t) return '';
+    t.said = ((t.said || '') + ' ' + said).trim(); t.notes = addNotes(t.notes || '', said, t); tplAiFill(() => t.notes, v => { t.notes = v; save(); }); return 'your live ' + tradeName(t) + ' trade'; }
+  const se = store.sessions.find(z => z.id === d.sess); if (!se) return '';
+  if (d.k === 'bt') { const t = se.trades.find(z => z.id === d.id) || se.positions.find(z => z.id === d.id); if (!t) return '';
+    if (tjTrade === t && !$('#tjournal').hidden) { tjApply(said); return 'your ' + tradeName(t) + ' trade'; }
+    t.said = ((t.said || '') + ' ' + said).trim(); t.saidAt = Date.now(); t.notes = addNotes(t.notes || '', said, t); btAiFill(() => t.notes, v => { t.notes = v; save(); if (view === 'trades') renderTrades(); }, t); return 'your ' + tradeName(t) + ' trade'; }
+  if (d.k === 'chart') { const g = d.tg || {}, day = dayOf(d.tAt); let tg = null;
+    if (g.id && (g.kind === 'pos' || g.kind === 'trade')) { const p = se.positions.find(z => z.id === g.id), t = se.trades.find(z => z.id === g.id); tg = p ? { kind: 'pos', x: p } : t ? { kind: 'trade', x: t } : null; }
+    else if (g.id && g.kind === 'nt') { const x = (se.noTrade || []).find(z => z.id === g.id); if (x) tg = { kind: 'nt', x }; }
+    if (!tg) { const tr = se.trades.filter(z => dayOf(z.closeT) === day && z.closeT >= d.tAt).sort((a, b) => a.closeT - b.closeT)[0];   // a trade idea: the trade you took after it that day
+      if (tr) tg = { kind: 'trade', x: tr };
+      else if (se === S() && dayOf(se.cursorT) === day && !se.positions.length) tg = { kind: 'next' };   // still that day: it waits for your next trade
+      else { const L2 = se.noTrade = se.noTrade || []; let nt = L2.find(x => x.day === day); if (!nt) { nt = { id: 'N' + uid(), day, t: d.tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; } }
+    return voicePut(se, tg, d.tAt, said, true); }
+  return '';
+}
+let recT = 0, recRun = false;
+function recSoon(ms) { clearTimeout(recT); recT = setTimeout(recRetry, ms == null ? 4000 : ms); }
+async function recRetry() {
+  if (recRun || !store) return; recRun = true; let left = 0, failed = false;
+  try { for (const k of await recKeys()) { const id = k.slice(REC_P.length); if (recBusy.has(id)) continue;
+      const R = await shotGet(k); if (!R || !R.buf) { shotDel(k); continue; }
+      if (!R.done && Date.now() - (R.upd || R.at) < 120000) { left++; continue; }   // still being recorded
+      if (failed || !R.dest) { left++; continue; }
+      recBusy.add(id);
+      try { const said = fixTerms(await transcribe(new Blob([R.buf], { type: R.type || 'audio/mp4' }))).trim();
+        if (!said) { await shotDel(k); continue; }
+        const where = recApply(R.dest, said);
+        if (!where) { R.why = 'the trade it belongs to isn\'t there yet'; R.text = said; await shotPut(k, R); left++; continue; }
+        (store.settings.recDone = store.settings.recDone || []).push({ at: R.at, done: Date.now(), dest: R.dest, n: said.length }); save(); await shotDel(k);
+        toast(`Your recording from ${new Date(R.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} has been written down and added to ${where}.`);
+      } catch (e) { R.tries = (R.tries || 0) + 1; R.why = e.message || 'no connection'; await shotPut(k, R); left++; failed = true; }
+      finally { recBusy.delete(id); } }
+  } finally { recRun = false; }
+  recMeta(); if (left) recSoon(3 * 60000);
+}
+async function recMeta() {   // what's waiting goes in your journal settings (so the journal auto-save shows Claude), and under Voice notes
+  const W = []; for (const k of await recKeys()) { const R = await shotGet(k); if (R) W.push({ at: R.at, dest: R.dest, done: R.done, tries: R.tries || 0, why: R.why || '', kb: Math.round((R.buf ? R.buf.byteLength : 0) / 1024) }); }
+  if (JSON.stringify(SET().recWaiting || []) !== JSON.stringify(W)) { SET().recWaiting = W; save(); }
+  const el = $('#vk-wait'); if (el) { el.hidden = !W.length; el.textContent = W.length ? `${W.length} recording${W.length > 1 ? 's are' : ' is'} saved on this device, waiting to be written down. ${W.length > 1 ? 'They go' : 'It goes'} onto the right trade by ${W.length > 1 ? 'themselves' : 'itself'}.` + (W[0].why ? ' Last try: ' + W[0].why : '') : ''; }
+}
+setTimeout(() => recSoon(0), 6000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recSoon(3000); });
+window.addEventListener('online', () => recSoon(2000));
 function vkRender() { const k = voiceKey();
   $('#vk-status').innerHTML = k ? '<b>Cloud speech engine is on</b>, using your own OpenAI key (ending …' + k.slice(-4) + ', saved on this device only). Remove it to use the shared one instead.'
     : VPROXY ? '<b>Cloud speech engine is on for everyone.</b> Every mic uses it: your voice is sent to the speech service when you tap Done and written down with your trading words. Nothing to set up. If you have your own OpenAI key you can paste it here instead.'
@@ -5358,7 +5429,7 @@ $('#tj-mic').addEventListener('click', async () => {
   if (rec) { const L = rec; rec = null; $('#tj-mic span').textContent = 'Finishing…'; $('#tj-live').textContent = L.cloud ? 'Writing down what you said…' : 'Catching your last words…'; const said = await L.finish(); stopRec(); tjApply(said); if (L.failed) $('#tj-live').textContent = L.failed; return; }
   const L = listen((x, st) => { $('#tj-live').textContent = st || '“' + x.slice(-90) + '”'; }, (why) => { stopRec(); $('#tj-notes').focus(); $('#tj-live').textContent = why === 'loop' ? 'The microphone kept stopping. Tap Speak your notes to try again, or tap the microphone key on the keyboard to dictate.' : 'The microphone isn\'t allowed here. Tap the microphone key on the keyboard to dictate, then tap Fill headings from what I said.'; });
   if (!L) { $('#tj-notes').focus(); $('#tj-live').textContent = 'Voice isn\'t available here. Tap the microphone key on the keyboard to dictate, then tap Fill headings from what I said.'; return; }
-  rec = L; $('#tj-mic').classList.add('rec'); $('#tj-mic span').textContent = 'Stop and sort notes'; $('#tj-live').textContent = 'Listening… talk about the trade.';
+  rec = L; { const T = tjTrade, se = T && store.sessions.find(z => z.trades.includes(T) || z.positions.includes(T)); L.dest = se ? { k: 'bt', sess: se.id, id: T.id } : null; } $('#tj-mic').classList.add('rec'); $('#tj-mic span').textContent = 'Stop and sort notes'; $('#tj-live').textContent = 'Listening… talk about the trade.';
 });
 $('#tj-tidy').addEventListener('click', async () => { if (!tjTrade) return; const T = tjTrade; $('#tj-notes').value = tidyNotes(plainOf($('#tj-notes').value), T); T.notes = $('#tj-notes').value; save();
   if (!useTpl() || !cloudOn()) return; $('#tj-live').textContent = 'Filling your headings from what you said…';
