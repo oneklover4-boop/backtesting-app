@@ -4881,7 +4881,8 @@ async function transcribe(blob) {
     : await fetch(VPROXY.replace(/\/$/, '') + '/transcribe', { method: 'POST', body: fd });
   if (!r.ok) { let m = ''; try { m = (await r.json()).error.message || ''; } catch (e) {}
     throw new Error(r.status === 401 ? (own ? 'the voice key wasn\'t accepted. Check it in Sessions > Voice notes.' : 'the shared mic refused it.') : r.status === 429 ? (own ? 'the OpenAI account has no credit left. Add credit at platform.openai.com > Billing.' : (m || 'the shared mic is out of credit for now.')) : 'the speech service said: ' + (m || 'error ' + r.status)); }
-  return String((await r.json()).text || '').trim();
+  // 2026-11-29: on a quiet or short recording the speech model sometimes writes out its own word list (the prompt above) as if you'd said it
+  return String((await r.json()).text || '').replace(/(Trading journal for ICT-style[^.]*\.\s*)?(Note headings said aloud:\s*)?Confirmation,\s*Daily bias,\s*Manipulated into[\s\S]*?(15 ?minute|15m),\s*4H\.?/gi, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 /* 2026-11-29: a recording is never lost. It is saved on this device (IndexedDB, as 'rec~<id>') while you talk and when you tap Done,
    together with where its notes belong. If it can't be written down (no connection, the shared mic's daily limit, the app closed or
