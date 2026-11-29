@@ -2640,7 +2640,14 @@ const SHOTQ = []; let shotBusy = false;
 const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 function shotTick() { if (shotBusy || !SHOTQ.length || view !== 'chart') return; shotBusy = true; takeTradeShot(SHOTQ.shift()).catch(e => console.warn(e)).finally(() => { shotBusy = false; }); }
 async function takeTradeShot(t) {
-  const P = visiblePanes().find(x => x.sym === t.sym); if (!P || !P.agg.length) return;
+  let P = visiblePanes().find(x => x.sym === t.sym), back = null;
+  // 2026-11-29: the chart showing another symbol (e.g. MES while the trade is MNQ) used to skip the picture for good. Now the chart
+  // switches to the trade's symbol just for the picture and straight back.
+  if (!P && t.sym && DATA[t.sym] && store.sessions.some(z => z.trades.includes(t) && z === S())) { P = visiblePanes()[0]; if (P) { const c = cfgOf(P); back = { sym: c.sym, tf: c.tf }; c.sym = t.sym; rebuildPane(P, false); } }
+  try { if (P && P.agg.length) await tradeShotOn(P, t); }
+  finally { if (back) { const c = cfgOf(P); c.sym = back.sym; c.tf = back.tf; rebuildPane(P, false); } }
+}
+async function tradeShotOn(P, t) {
   const ts = P.chart.timeScale(), keep = ts.getVisibleLogicalRange(), auto = P.chart.priceScale('right').options().autoScale;
   const iOf = (tt) => { const b = bucket(tt, P.tf); let i = P.agg.length - 1; while (i > 0 && P.agg[i].time > b) i--; return i; };
   const i0 = iOf(t.openT), i1 = iOf(t.closeT), span = Math.max(i1 - i0, 1), pad = Math.max(45, Math.round(span * 1.7));   // a bit zoomed out, so the lead-up and what came after show
