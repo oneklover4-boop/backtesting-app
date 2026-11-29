@@ -915,6 +915,7 @@ body.notpl .jt-help { display: none; }
         <div class="two" id="lt-bk"></div>
         <h2 class="h2s">All live trades</h2>
         <div class="card tbl-wrap" style="padding:0" id="lt-tbl"></div>
+        <div class="card nt-list" style="padding:0;margin-top:12px" id="lt-nt" hidden></div>
         <textarea class="io" id="lt-csv-out" hidden aria-label="Live trades CSV" readonly></textarea>
       </div>
     </section>
@@ -3255,7 +3256,7 @@ function wsRun() {
   const terms = wsTerms($('#ws-q').value), days = +$('#ws-when').value, all = $('#ws-scope').value === 'all', since = days ? Date.now() - days * 86400000 : 0;
   if (!terms.length) { $('#ws-out').innerHTML = ''; $('#ws-copy').hidden = true; wsText = ''; return; }
   const sessions = all ? store.sessions : [S()], th = beTh(), rows = [], hits = [];
-  const pool = sessions.flatMap(se => [...se.trades.map(t => ({ se, t })), ...(se.noTrade || []).map(n => ({ se, n }))])
+  const pool = [...sessions, ...(all ? [LIVE()] : [])].flatMap(se => [...(se.trades || []).map(t => ({ se, t })), ...(se.noTrade || []).map(n => ({ se, n }))])
     .filter(x => { if (!since) return true; const w = wsWhen(x.se, x.t || x.n); return !w || w >= since; });
   for (const term of terms) {
     const re = wsRe(term), found = [];
@@ -4228,7 +4229,7 @@ document.addEventListener('click', e => {
 });
 /* Trade journal: chart picture plus spoken notes, sorted into clean sections */
 let tjTrade = null, rec = null, recText = '', calTrades = [], calNT = [];
-const anyNT = (id) => store.sessions.flatMap(s => s.noTrade || []).find(x => x.id === id), isNT = (x) => !!x && store.sessions.some(s => (s.noTrade || []).includes(x));   // 2026-11-27: no-trade days open in the same notes editor as trades
+const anyNT = (id) => [...store.sessions.flatMap(s => s.noTrade || []), ...(LIVE().noTrade || [])].find(x => x.id === id), isNT = (x) => !!x && (store.sessions.some(s => (s.noTrade || []).includes(x)) || (LIVE().noTrade || []).includes(x));   // 2026-11-29: live no-trade days too   // 2026-11-27: no-trade days open in the same notes editor as trades
 const anyTrade = (id) => S().trades.find(x => x.id === id) || store.sessions.flatMap(s => s.trades).find(x => x.id === id) || LIVE().trades.find(x => x.id === id);
 async function openDay(day) {
   const list = calTrades.filter(t => new Date(t.closeT * 1000).toISOString().slice(0, 10) === day).sort((a, b) => a.openT - b.openT);
@@ -4240,7 +4241,7 @@ async function openDay(day) {
     <div class="dj-shot" data-shotfor="${t.id}"><div class="empty">${t.shot ? 'Loading the chart picture…' : 'No chart picture for this trade.'}</div></div>
     <p class="dj-notes">${t.notes ? notesHtml(t.notes.replace(/^(Long|Short) [\s\S]*?\n\n/, '')) : '<span class="mut">No notes yet. Tap Edit notes, or the microphone, to add some.</span>'}</p></div>`).join('') || '<div class="empty">No trades on this day.</div>';
   if (nts.length) { $('#dj-body .empty') && $('#dj-body .empty').remove(); $('#dj-body').insertAdjacentHTML(list.length ? 'beforeend' : 'afterbegin', nts.map(x => `<div class="dj-card"><h3>No trade${list.length ? ' (notes with no trade)' : ' day'}<button class="btn" data-journal="${x.id}" style="margin-left:auto">Edit notes</button></h3><div class="dj-shot" data-snapfor="${x.id}"></div><p class="dj-notes">${x.notes ? notesHtml(x.notes) : '<span class="mut">No notes yet. Tap Edit notes, or the mic on this day, to add some.</span>'}</p></div>`).join('')); }
-  const vl = (list.some(t => t.live) ? [] : store.sessions).flatMap(se => (se.voiceLog || []).filter(v => dayOf(v.t) === day)).sort((a, b) => a.t - b.t);
+  const vl = (list.some(t => t.live) || nts.some(x => isNT(x) && (LIVE().noTrade || []).includes(x)) ? [] : store.sessions).flatMap(se => (se.voiceLog || []).filter(v => dayOf(v.t) === day)).sort((a, b) => a.t - b.t);
   if (vl.length) $('#dj-body').insertAdjacentHTML('beforeend', `<div class="dj-card"><h3>Everything you said this day (${vl.length} note${vl.length > 1 ? 's' : ''})</h3><p class="dj-notes">${vl.map(v => '• ' + fmtT(v.t).slice(15) + ' ET  ' + esc(v.txt)).join('\n')}</p></div>`);
   if (!list.length && (vl.length || nts.length)) $('#dj-body .empty') && $('#dj-body .empty').remove();
   $('#dayj').hidden = false;
@@ -4269,7 +4270,7 @@ async function snapHtml(x, rm) { const imgs = await snapList(x); if (!imgs.lengt
   return imgs.map((src, i) => `<div class="snapwrap"><img src="${src}" alt="Your chart screenshot ${i + 1}"><span class="tag">Your screenshot ${i + 1}</span>${rm ? `<button type="button" class="x" data-snaprm="${i}" aria-label="Remove this screenshot">×</button>` : ''}</div>`).join(''); }
 $('#tj-shot').addEventListener('click', async e => { const b = e.target.closest('[data-snaprm]'), t = tjTrade; if (!b && e.target.tagName === 'IMG') { bigPic(e.target.src); return; } if (!b || !t) return;
   await snapRemove(t, +b.dataset.snaprm); const img = await shotGet(t.id); $('#tj-shot').classList.toggle('grid2', !!t.snaps); $('#tj-shot').innerHTML = (img ? `<img src="${img}" alt="Chart picture of this trade">` : '') + await snapHtml(t, true); toast('Screenshot removed.'); });
-async function closeJournal() { await tjFlush(); if (tjTrade) { tjTrade.notes = $('#tj-notes').value.trim(); save(); } $('#tjournal').hidden = true; const day = !$('#dayj').hidden && tjTrade ? (isNT(tjTrade) ? tjTrade.day : new Date(tjTrade.closeT * 1000).toISOString().slice(0, 10)) : null; tjTrade = null; if (view === 'trades') renderTrades(); if (day) openDay(day); }
+async function closeJournal() { await tjFlush(); if (tjTrade) { tjTrade.notes = $('#tj-notes').value.trim(); save(); } $('#tjournal').hidden = true; const day = !$('#dayj').hidden && tjTrade ? (isNT(tjTrade) ? tjTrade.day : new Date(tjTrade.closeT * 1000).toISOString().slice(0, 10)) : null; tjTrade = null; if (view === 'trades') renderTrades(); if (view === 'live') renderLT(); if (day) openDay(day); }
 /* ---------- Live trades: a journal for your real trades, kept apart from backtest sessions (like TradeZella) ---------- */
 function ensureLive() { if (!store.live || !Array.isArray(store.live.trades)) store.live = { balance0: 50000, trades: [] }; Object.assign(store.live, { id: 'live', name: 'Live trades' }); return store.live; }
 const LIVE = () => ensureLive();
@@ -4443,7 +4444,8 @@ function renderLT() {
     + stat('Worst day', worstK && byDay[worstK].p < 0 ? fmtUsd(byDay[worstK].p) : '–', worstK && byDay[worstK].p < 0 ? dname(worstK) : '', 'neg')
     + stat('Average time in trade', st.n ? fmtDur(st.hold) : '–', `${st.mcw} wins in a row at most · ${st.mcl} losses`);
   // calendar with a week column
-  calTrades = trades; calNT = [];
+  const ltNT = LIVE().noTrade || [], ntDays = new Set(ltNT.map(x => x.day));   // 2026-11-29: live no-trade days
+  calTrades = trades; calNT = ltNT;
   if (!ltMonth) { const ks = dk.sort(); ltMonth = ks.length ? ks[ks.length - 1].slice(0, 7) : dayOf(etNow()).slice(0, 7); }
   const [cy, cm] = ltMonth.split('-').map(Number), first = new Date(Date.UTC(cy, cm - 1, 1)), days = new Date(Date.UTC(cy, cm, 0)).getUTCDate();
   let h = '<div class="lt-cal">' + DOW.map(d => `<div class="dh">${d}</div>`).join('') + '<div class="dh">Week</div>', wk = { p: 0, n: 0, d: 0 }, mp = 0, mn = 0, wkN = 0;
@@ -4452,7 +4454,7 @@ function renderLT() {
   for (let d = 1; d <= days; d++) {
     const key = `${ltMonth}-${pad2(d)}`, x = byDay[key], dow = (first.getUTCDay() + d - 1) % 7;
     if (x) { mp += x.p; mn += x.n; wk.p += x.p; wk.n += x.n; wk.d++; }
-    h += x ? `<button class="d ${x.p > th ? 'w' : x.p < -th ? 'l' : 'b'}" data-ltday="${key}" title="See the trades, pictures and notes for this day"><span class="dn">${d}${x.j ? ' <span class="cam">📝</span>' : ''}</span><span class="dp ${cls(x.p)}">${fmtUsd(x.p)}</span><span class="mut">${x.n} trade${x.n > 1 ? 's' : ''} · ${x.w + x.l ? Math.round(x.w / (x.w + x.l) * 100) + '%' : 'BE'}</span></button>` : `<div class="d"><span class="dn">${d}</span></div>`;
+    h += x ? `<button class="d ${x.p > th ? 'w' : x.p < -th ? 'l' : 'b'}" data-ltday="${key}" title="See the trades, pictures and notes for this day"><span class="dn">${d}${x.j ? ' <span class="cam">📝</span>' : ''}</span><span class="dp ${cls(x.p)}">${fmtUsd(x.p)}</span><span class="mut">${x.n} trade${x.n > 1 ? 's' : ''} · ${x.w + x.l ? Math.round(x.w / (x.w + x.l) * 100) + '%' : 'BE'}</span></button>` : ntDays.has(key) ? `<button class="d nt" data-ltday="${key}" title="See your notes for this no-trade day"><span class="dn">${d}</span><span class="dp">No trade</span><span class="mut">notes</span></button>` : `<div class="d"><span class="dn">${d}</span></div>`;
     if (dow === 6) h += wkCell(); else if (d === days) { for (let k = dow + 1; k <= 6; k++) h += '<div></div>'; h += wkCell(); }
   }
   $('#lt-cal').innerHTML = h + '</div>';
@@ -4472,6 +4474,9 @@ function renderLT() {
     const rr = plannedRR(t), note = plainOf(t.notes || '').replace(/^\.\s*/, '').slice(0, 60);
     return `<tr data-ltedit="${t.id}" class="lt-row"><td><button class="btn jbtn" data-ltedit="${t.id}">${t.shot || t.snaps ? '📷 ' : ''}Open</button></td><td class="num">${fmtT(t.openT)}</td><td>${t.sym}</td><td><span class="pill ${t.side > 0 ? 'long' : 'short'}">${t.side > 0 ? 'Long' : 'Short'}</span></td><td class="num">${t.qty}</td><td class="num">${fmtPx(t.entry)}</td><td class="num">${fmtPx(t.exitReal ?? t.exit)}</td><td class="num">${fmtPx(t.sl)}</td><td class="num">${fmtPx(t.tp)}</td><td class="num ${cls(t.pnl)}">${t.reason === 'BE' ? 'BE ' : ''}${fmtUsd(t.pnl)}</td><td class="num ${cls(t.r || 0)}">${t.r != null ? t.r.toFixed(2) : '–'}</td><td class="num">${rr != null ? '1:' + rr.toFixed(2) : '–'}</td><td class="num">${fmtDur(t.closeT - t.openT)}</td><td>${ltTagList(t.tags).map(g => `<span class="pill n">${esc(g)}</span>`).join(' ')}</td><td class="mut">${esc(note)}</td></tr>`; }).join('')}</tbody></table>`
     : `<div class="empty" style="padding:18px">${L.trades.length ? 'No trades match these filters.' : 'No live trades yet. Press <b>+ Add trade</b> at the top to log your first one.'}</div>`;
+  const nt = (L.noTrade || []).slice().sort((a, b) => a.day < b.day ? 1 : -1);   // 2026-11-29: live no-trade days (notes, no trade, not in the stats)
+  $('#lt-nt').hidden = !nt.length;
+  $('#lt-nt').innerHTML = nt.length ? `<div class="nt-row"><b>No-trade days (${nt.length})</b></div>` + nt.map(x => `<div class="nt-row"><b>${fmtDay(x.day)}</b><p>${x.notes ? notesHtml(x.notes.replace(/\n*Whole idea together:[\s\S]*$/, '')) : '<span class="mut">No notes.</span>'}</p><button class="btn" data-journal="${x.id}">Edit notes</button><button class="btn" data-ltday="${x.day}">${x.snaps ? '📷 ' : ''}See day</button></div>`).join('') : '';
 }
 
 /* Live trades: breakdowns (times, days, sessions, RR, setups...) */
@@ -4527,7 +4532,7 @@ $('#lt-bal').addEventListener('change', () => { LIVE().balance0 = Math.max(0, +$
 $('#lt-prev').addEventListener('click', () => { const [y, m] = ltMonth.split('-').map(Number); ltMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); renderLT(); });
 $('#lt-next').addEventListener('click', () => { const [y, m] = ltMonth.split('-').map(Number); ltMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); renderLT(); });
 $('#v-live').addEventListener('click', e => {
-  const d = e.target.closest('[data-ltday]'); if (d) { calTrades = ltFiltered(); calNT = []; openDay(d.dataset.ltday); return; }
+  const d = e.target.closest('[data-ltday]'); if (d) { calTrades = ltFiltered(); calNT = LIVE().noTrade || []; openDay(d.dataset.ltday); return; }
   const b = e.target.closest('[data-ltedit]'); if (b) openLive(b.dataset.ltedit);
 });
 /* add / edit window events */
@@ -4582,7 +4587,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-27-106';
+const BUILD = '2026-11-29-107';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   try {
@@ -4948,7 +4953,7 @@ async function jfixCheck() {
   const k = jkGet(); if (!k || !store || location.protocol === 'file:') return;
   const d = await jkDerive(k).catch(() => null);
   // <id>-2.bin: fixes only this build understands (e.g. adding a whole live trade), so an older copy of the app can't use one up
-  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin']) await jfixFile(k, f);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
+  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin']) await jfixFile(k, f);   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
   fadedLine(); learnLine();
 }
 async function jfixFile(k, file) {
@@ -4998,6 +5003,11 @@ async function jfixFile(k, file) {
         const L = se.noTrade = se.noTrade || []; let nt = L.find(z => z.day === o.day);
         if (!nt) { nt = { id: 'N' + uid(), day: o.day, t: t.closeT, m: 1, notes: t.notes || '', said: t.said || '' }; L.push(nt); L.sort((a, b) => a.day < b.day ? -1 : 1); }
         if (tjTrade === t) { tjTrade = null; $('#tjournal').hidden = true; } renderLive(); drawOverlays(); ok++; continue; }
+      if (o.kind === 'addlivent') {   // 2026-11-29: Claude adds a live no-trade day you described (notes + chart pictures); never over one you already have for that day
+        const L = LIVE(), N = o.nt, A = L.noTrade = L.noTrade || []; if (!N || !N.id || !N.day || A.some(z => z.id === N.id || z.day === N.day)) { skip.push('addlivent ' + (N && N.day)); continue; }
+        const x = { id: N.id, day: N.day, t: N.t, m: 1, notes: N.notes || '', said: N.said || '', snaps: 0 }, pics = (o.pics || []).filter(Boolean);
+        if (pics.length) { x.snapId = 'P' + N.id; for (const img of pics) { await shotPut(snapKey(x, x.snaps), img); x.snaps++; } }
+        A.push(x); A.sort((a, b) => a.day < b.day ? -1 : 1); if (view === 'live') renderLT(); ok++; continue; }
       if (o.kind === 'livetags') {   // 2026-11-25: add new tags you asked Claude for to your live trade tag list (never twice, never removes any)
         const L = ltTagBank(); let n = 0; for (const g of o.add || []) if (g && !L.some(x => x.toLowerCase() === String(g).toLowerCase())) { L.push(String(g)); n++; }
         SET().liveTags = L; ok++; continue; }
@@ -5394,6 +5404,7 @@ function journalText() {
     for (const x of nt) L.push(`--- No trade · ${se.name} · ${fmtDay(x.day)}`, x.notes ? x.notes.trim() : '(no notes)', '');
   }
   const lv = LIVE().trades; if (lv.length) { L.push(`===== Live trades · ${lv.length} =====`, ''); [...lv].sort((a, b) => a.openT - b.openT).forEach((t, i) => L.push(tr(LIVE(), t, i + 1))); }
+  for (const x of LIVE().noTrade || []) L.push(`--- No trade · Live · ${fmtDay(x.day)}`, x.notes ? x.notes.trim() : '(no notes)', '');
   return L.join('\n');
 }
 $('#b-jexp').addEventListener('click', () => { const b = new Blob([journalText()], { type: 'text/plain' }), a = document.createElement('a');
