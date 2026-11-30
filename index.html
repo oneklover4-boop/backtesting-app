@@ -947,7 +947,7 @@ body.notpl .jt-help { display: none; }
         <div class="card" id="js-card">
           <h3>Journal auto-save</h3>
           <p class="note" id="js-status"></p>
-          <div class="headrow" style="margin-top:10px"><input class="ctl" id="js-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type the journal key Claude gave you" aria-label="Journal key" style="flex:1;min-width:200px"><button class="btn primary" id="js-save">Turn on</button><button class="btn" id="js-del">Turn off</button></div>
+          <div class="headrow" style="margin-top:10px"><input class="ctl" id="js-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type the journal key Claude gave you" aria-label="Journal key" style="flex:1;min-width:200px"><button class="btn primary" id="js-save">Turn on</button><button class="btn" id="js-view">View my iPad journal</button><button class="btn" id="js-del">Turn off</button></div>
         </div>
         <div class="card">
           <h3>Market data</h3>
@@ -1390,6 +1390,7 @@ function initSettings() {
 }
 function isLightCol(h) { try { const n = parseInt(String(h).slice(1, 7), 16); return .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255) > 140; } catch (e) { return false; } }
 let store = null;
+let viewOnly = false;   // true while this device shows the journal saved by another device (e.g. the iPad): nothing is saved here or online
 /* A trade whose stop was moved to entry and then hit is a break-even trade: no money made or lost */
 function fixBreakEvens(st) {
   let n = 0;
@@ -1407,7 +1408,7 @@ function toBreakEven(p) {
 function markBE(t) { t.exit = t.entry; t.pnl = 0; t.fees = 0; t.r = 0; t.reason = 'BE'; }
 function load() { try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s); } catch (e) {} return null; }
 let saveT = 0;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} try { jsyncSoon(); } catch (e) {} }, 250); }
+function save() { if (viewOnly) return; clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} try { jsyncSoon(); } catch (e) {} }, 250); }
 const uid = () => Math.random().toString(36).slice(2, 10);
 const S = () => store.sessions.find(s => s.id === store.activeId) || store.sessions[0];
 
@@ -4200,7 +4201,7 @@ $('#tools-open').addEventListener('click', () => { SET().tools = true; renderToo
 $('#b-draw').addEventListener('click', () => { SET().tools = !SET().tools; renderTools(); renderFavbar(); save(); });
 $('#b-jump').addEventListener('click', () => { const p = $('#jump-pop'), was = p.hidden; closeMenus(); p.hidden = !was; });
 $('#jump-pop').addEventListener('click', e => { const b = e.target.closest('button[data-jump]'); if (b) { closeMenus(); jumpTo(+b.dataset.jump); } });
-window.addEventListener('resize', () => { renderFavbar(); renderSelbars(); });
+window.addEventListener('resize', () => { if (!store) return; renderFavbar(); renderSelbars(); });
 $('#b-jumpdate').addEventListener('click', () => {
   const v = $('#jump-date').value; if (!v) { toast('Pick a date first.'); return; }
   const sess = S(), target = Date.parse(v + 'T09:29:00Z') / 1000;
@@ -4616,7 +4617,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-30-111';
+const BUILD = '2026-11-30-112';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5007,12 +5008,12 @@ let jkCache = null;
 async function jkDerive(k) {
   if (jkCache && jkCache.k === k) return jkCache;
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(k), 'PBKDF2', false, ['deriveKey']);
-  const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: new TextEncoder().encode('tape-journal-salt-v1'), iterations: 200000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: new TextEncoder().encode('tape-journal-salt-v1'), iterations: 200000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   return (jkCache = { k, aes, id: (await sha256('tape-journal-id|' + k)).slice(0, 32), tok: await sha256('tape-journal-tok|' + k) });
 }
 async function gz(bytes) { if (!window.CompressionStream) return null; try { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); } catch (e) { return null; } }
 async function journalPack(k) {
-  const d = await jkDerive(k), raw = new TextEncoder().encode(JSON.stringify({ v: 1, savedAt: new Date().toISOString(), build: BUILD, device: navigator.userAgent, journal: journalText(), store }));
+  const d = await jkDerive(k), raw = new TextEncoder().encode(JSON.stringify({ v: 1, savedAt: new Date().toISOString(), build: BUILD, device: navigator.userAgent, dev: devId(), journal: journalText(), store }));
   const z = await gz(raw), plain = z || raw, iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, d.aes, plain)), out = new Uint8Array(14 + ct.length);
   out[0] = 1; out[1] = z ? 1 : 0; out.set(iv, 2); out.set(ct, 14);
@@ -5020,9 +5021,9 @@ async function journalPack(k) {
 }
 let jsT = 0, jsBusy = false, jsAgain = false;
 if (/^ABCDEFGHI?JKLM$/.test(jkGet())) { jsDrop(jkGet()); try { localStorage.removeItem(JKEY); localStorage.removeItem(JSTAT); } catch (e) {} }   // the example key is not private: remove it and its copy
-function jsyncSoon(ms) { if (!jkGet() || !VPROXY || location.protocol === 'file:') return; clearTimeout(jsT); jsT = setTimeout(jsync, ms == null ? 4000 : ms); }
+function jsyncSoon(ms) { if (viewOnly || !jkGet() || !VPROXY || location.protocol === 'file:') return; clearTimeout(jsT); jsT = setTimeout(jsync, ms == null ? 4000 : ms); }
 async function jsync() {
-  const k = jkGet(); if (!k || !store) return;
+  const k = jkGet(); if (viewOnly || !k || !store) return;
   if (jsBusy) { jsAgain = true; return; } jsBusy = true;
   let st;
   try { const { d, out } = await journalPack(k);
@@ -5034,24 +5035,80 @@ async function jsync() {
   jsBusy = false; jsRender();
   if (jsAgain) { jsAgain = false; jsyncSoon(); } else if (!st.ok && st.why === 'no connection') jsyncSoon(60000);
 }
-function jsRender() { const k = jkGet(); let st = null; try { st = JSON.parse(localStorage.getItem(JSTAT) || 'null'); } catch (e) {}
+function jsRender() { const k = jkGet(); let st = null;
+  const vk = jvKey(); $('#js-save').hidden = $('#js-view').hidden = !!vk; $('#js-in').hidden = !!vk; $('#js-del').textContent = vk ? 'Stop viewing' : 'Turn off';
+  if (vk) { $('#js-status').innerHTML = '<b>Viewing your iPad journal</b> (view only). ' + (jvAt ? 'Your iPad last saved it ' + new Date(jvAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '. ' : '') + 'It updates by itself each time you open the app. Nothing you do here is saved, and your iPad journal is never changed from this device.'; return; } try { st = JSON.parse(localStorage.getItem(JSTAT) || 'null'); } catch (e) {}
   const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   $('#js-status').innerHTML = !k ? 'Off. Type your journal key below and tap <b>Turn on</b>. After that every trade, note and no-trade day is saved online by itself (encrypted with your key), so you can just ask Claude about your trades.'
     : '<b>On</b> with key ' + k.slice(0, 4) + '-…-' + k.slice(-4) + '. Saved by itself after every change. ' + (st ? (st.ok ? 'Last saved ' + when(st.at) + '.' : 'Last try ' + when(st.at) + ' did not save: ' + st.why + '. It tries again by itself.') : 'Saving now…'); }
-$('#js-save').addEventListener('click', () => { const k = jkNorm($('#js-in').value); if (k.length < 12) { toast('That journal key is too short. It has 12 letters and numbers.'); return; }
+$('#js-save').addEventListener('click', async () => { const k = jkNorm($('#js-in').value); if (k.length < 12) { toast('That journal key is too short. It has 12 letters and numbers.'); return; }
   if (/^ABCDEFGHI?JKLM$/.test(k)) { toast('That is only the example. Type the journal key Claude gave you.'); return; }
-  const was = jkGet(); if (was && was !== k) jsDrop(was);
+  const was = jkGet();
+  if (was !== k) { const got = await jvFetch(k).catch(() => null);   // a journal saved by another device (the iPad) is never replaced from here: open it to view instead
+    if (got && got.pack && got.pack.dev !== devId()) { $('#js-in').value = ''; jvStart(k, got); return; } }
+  if (was && was !== k) jsDrop(was);
   try { localStorage.setItem(JKEY, k); localStorage.removeItem(JSTAT); } catch (e) {} $('#js-in').value = ''; jsRender(); jsyncSoon(0); toast('Journal auto-save is on. Your journal is saving now.'); });
 async function jsDrop(k) { if (!k || !VPROXY) return; try { const d = await jkDerive(k); await fetch(VPROXY.replace(/\/$/, '') + '/journal/' + d.id, { method: 'DELETE', headers: { 'X-Write': d.tok } }); } catch (e) {} }   // removes the online copy saved with that key
-$('#js-del').addEventListener('click', () => { jsDrop(jkGet()); try { localStorage.removeItem(JKEY); localStorage.removeItem(JSTAT); } catch (e) {} clearTimeout(jsT); jsRender(); toast('Journal auto-save is off on this device, and its online copy is removed.'); });
+$('#js-del').addEventListener('click', () => { if (viewOnly || jvKey()) { jvStop(); return; } jsDrop(jkGet()); try { localStorage.removeItem(JKEY); localStorage.removeItem(JSTAT); } catch (e) {} clearTimeout(jsT); jsRender(); toast('Journal auto-save is off on this device, and its online copy is removed.'); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && jsT) { clearTimeout(jsT); jsync(); } });
+/* View your iPad journal on another device (e.g. the phone): with the same journal key, the app downloads the encrypted copy the
+   iPad saves, unlocks it here and shows it VIEW ONLY. Nothing is saved on this device or online while viewing, so the iPad's
+   journal can never be overwritten or wiped from here. The device's own sessions stay untouched and come back on Stop viewing. */
+const VIEWK = 'tape-replay.viewkey', DEVK = 'tape-replay.devid';
+function devId() { try { let d = localStorage.getItem(DEVK); if (!d) { d = uid() + uid(); localStorage.setItem(DEVK, d); } return d; } catch (e) { return ''; } }
+const jvKey = () => { try { return localStorage.getItem(VIEWK) || ''; } catch (e) { return ''; } };
+let jvAt = 0, jvBusy = false, jvLast = 0;
+async function jvFetch(k) {   // -> { pack } (the saved journal), { none: true } (nothing saved with that key) or throws
+  if (!VPROXY) throw new Error('no helper');
+  const d = await jkDerive(k), r = await fetch(VPROXY.replace(/\/$/, '') + '/journal/' + d.id, { cache: 'no-store' });
+  if (r.status === 404) return { none: true }; if (!r.ok) throw new Error('error ' + r.status);
+  const b = new Uint8Array(await r.arrayBuffer()); if (b.length < 15 || b[0] !== 1) throw new Error('unknown format');
+  let plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(2, 14) }, d.aes, b.slice(14)));
+  if (b[1]) plain = new Uint8Array(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  return { pack: JSON.parse(new TextDecoder().decode(plain)) };
+}
+function jvShow(pack) {
+  const st = pack && pack.store; if (!st || !Array.isArray(st.sessions) || !st.sessions.length) return false;
+  viewOnly = true; clearTimeout(saveT); clearTimeout(jsT);
+  const keepView = view, sid = store && store.activeId;
+  store = st; jvAt = Date.parse(pack.savedAt) || 0;
+  initSettings(); ensureLive(); applySettings(); for (const s of SYMS) setBackAdj(DATA[s], SET().backAdj);
+  openSession(store.sessions.some(s => s.id === sid) ? sid : (store.activeId || store.sessions[0].id));
+  try { fadedLine(); learnLine(); } catch (e) {}
+  if (keepView && keepView !== 'chart') setView(keepView); renderAll(); jvBar(); jsRender();
+  return true;
+}
+function jvBar() { let b = $('#jv-bar');
+  if (!viewOnly) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'jv-bar'; b.style.cssText = 'position:fixed;right:6px;top:calc(4px + env(safe-area-inset-top));z-index:9999;background:#1e3a8a;color:#fff;font-size:11px;padding:3px 9px;border-radius:12px;opacity:.92;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none;white-space:nowrap'; document.body.appendChild(b); }
+  b.textContent = 'iPad journal · view only'; }
+async function jvLoad(quiet) {
+  const k = jvKey(); if (!k || jvBusy || location.protocol === 'file:') return; jvBusy = true; jvLast = Date.now();
+  try { const got = await jvFetch(k);
+    if (got.none) { if (!quiet) toast('Nothing is saved online with that key yet. Open the app on your iPad first, then try again.'); }
+    else if (!(jvAt && Date.parse(got.pack.savedAt) === jvAt) && !jvShow(got.pack)) toast('The saved journal could not be opened.');
+    else if (!quiet) toast('Your iPad journal is up to date.');
+  } catch (e) { if (!quiet) toast(e && e.name === 'OperationError' ? 'That journal key does not open your journal. Check the key and try again.' : 'Could not load your iPad journal (no connection?). It tries again when you come back to the app.'); }
+  jvBusy = false;
+}
+function jvStart(k, got) {
+  if (!got || !got.pack || !jvShow(got.pack)) { toast(got && got.none ? 'Nothing is saved online with that key yet. Open the app on your iPad first, then try again.' : 'The saved journal could not be opened.'); return; }
+  try { localStorage.setItem(VIEWK, k); } catch (e) {} jsRender(); jvBar();
+  toast('Your iPad journal is open here, view only. Nothing you do on this device changes it.');
+}
+function jvStop() { try { localStorage.removeItem(VIEWK); } catch (e) {} location.reload(); }   // reload brings back this device's own sessions
+$('#js-view').addEventListener('click', async () => { const k = jkNorm($('#js-in').value); if (k.length < 12) { toast('Type your journal key first. It has 12 letters and numbers.'); return; }
+  if (jkGet() === k) { toast('This device is the one that saves your journal, so it already shows everything.'); return; }
+  toast('Opening your iPad journal…'); let got; try { got = await jvFetch(k); } catch (e) { toast(e && e.name === 'OperationError' ? 'That journal key does not open your journal. Check the key and try again.' : 'Could not load your iPad journal. Check your connection and try again.'); return; }
+  $('#js-in').value = ''; jvStart(k, got); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && jvKey() && Date.now() - jvLast > 20000) jvLoad(true); });
 jsRender();
 /* Journal fixes from Claude: when you ask Claude to correct your journal (e.g. notes saved on the wrong day), Claude puts the
    correction on the website as fixes/<your journal id>.bin, ENCRYPTED with your journal key (the repo is public). The app checks
    for one when it opens or comes back, applies it once, and saves (so the online copy shows it was done). Each change is only made
    if that entry still reads exactly what Claude saw, so nothing you changed since is ever overwritten. */
 async function jfixCheck() {
-  const k = jkGet(); if (!k || !store || location.protocol === 'file:') return;
+  const k = jkGet(); if (viewOnly || !k || !store || location.protocol === 'file:') return;
   const d = await jkDerive(k).catch(() => null);
   // <id>-2.bin: fixes only this build understands (e.g. adding a whole live trade), so an older copy of the app can't use one up
   if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin']) await jfixFile(k, f);   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
@@ -5645,6 +5702,7 @@ async function boot() {
   window.TapeReplay = { notesPlain, journalParse, PANES, draw, S, SET, DATA, ptr, TOOLDEF, tcur, tidyNotes, addNotes, journalText, shotGet, toXY, fixTerms, bestAlt, SHOTQ, openDS: (d) => { select(d, PANES[0]); openDrawSettings(d); } };
   const h = location.hash.slice(1); if (['trades', 'analytics', 'sessions', 'live'].includes(h)) setView(h);
   save();
+  if (jvKey()) jvLoad(true);   // this device shows the iPad's journal (view only)
   sharedData();
 }
 /* Chart data for everyone: the site carries the MNQ/MES history (data/market.json + parts). It loads by itself the first time,
