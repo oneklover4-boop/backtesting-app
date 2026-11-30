@@ -4616,7 +4616,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-29-110';
+const BUILD = '2026-11-30-111';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5054,7 +5054,7 @@ async function jfixCheck() {
   const k = jkGet(); if (!k || !store || location.protocol === 'file:') return;
   const d = await jkDerive(k).catch(() => null);
   // <id>-2.bin: fixes only this build understands (e.g. adding a whole live trade), so an older copy of the app can't use one up
-  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin']) await jfixFile(k, f);   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
+  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin']) await jfixFile(k, f);   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
   fadedLine(); learnLine();
 }
 async function jfixFile(k, file) {
@@ -5119,6 +5119,10 @@ async function jfixFile(k, file) {
         const x = { id: N.id, day: N.day, t: N.t, m: 1, notes: N.notes || '', said: N.said || '', snaps: 0 }, pics = (o.pics || []).filter(Boolean);
         if (pics.length) { x.snapId = 'P' + N.id; for (const img of pics) { await shotPut(snapKey(x, x.snaps), img); x.snaps++; } }
         A.push(x); A.sort((a, b) => a.day < b.day ? -1 : 1); if (view === 'live') renderLT(); ok++; continue; }
+      if (o.kind === 'liveset') {   // 2026-11-30: change fields of a live trade you asked Claude to correct (e.g. exit time), only if they still read what Claude expects
+        const t = LIVE().trades.find(z => z.id === o.id), ex = o.expect || {};
+        if (!t || Object.keys(ex).some(f => t[f] !== ex[f])) { skip.push('liveset ' + o.id); continue; }
+        Object.assign(t, o.set || {}); if (view === 'live') renderLT(); ok++; continue; }
       if (o.kind === 'livetags') {   // 2026-11-25: add new tags you asked Claude for to your live trade tag list (never twice, never removes any)
         const L = ltTagBank(); let n = 0; for (const g of o.add || []) if (g && !L.some(x => x.toLowerCase() === String(g).toLowerCase())) { L.push(String(g)); n++; }
         SET().liveTags = L; ok++; continue; }
