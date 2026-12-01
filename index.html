@@ -4616,7 +4616,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-11-30-111';
+const BUILD = '2026-12-01-113';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4653,7 +4653,9 @@ async function voiceStop(keep) {
   // with the cloud mic, and jumping to the next day meanwhile put a day's notes on the next day's trade). If a new day began
   // while you were still talking, they go to the day you started on.
   const sess = at ? at.sess : S(), nm = (x) => `${x.side > 0 ? 'long' : 'short'} ${x.sym}`; let tg, tAt;
-  if (!at || (at.gen === vnGen && sess === S())) { tg = voiceTarget(); tAt = sess.cursorT; }
+  // 2026-12-01: same day, and you started talking about a trade (open or just closed): the notes stay on THAT trade, even if you took
+  // another trade before tapping Done (10 Mar 2026: talking about the short through the next trade put its notes on the long).
+  if (!at || (at.gen === vnGen && sess === S())) { tg = at && at.tg.kind !== 'next' ? at.tg : voiceTarget(); tAt = sess.cursorT; }
   else { tg = at.tg; tAt = at.t; const day = dayOf(at.t);
     if (tg.kind === 'next') { const tr = sess.trades.filter(z => dayOf(z.closeT) === day && z.closeT >= at.t).sort((a, b) => b.closeT - a.closeT)[0]; if (tr) tg = { kind: 'trade', x: tr }; } }
   const genDone = vnGen; L.dest = { k: 'chart', sess: sess.id, tg: { kind: tg.kind, id: tg.x ? tg.x.id : null }, tAt };   // if it can't be written down now, it is saved with this and goes here later
