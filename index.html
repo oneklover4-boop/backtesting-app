@@ -2638,13 +2638,17 @@ function paintLoop() { for (const P of visiblePanes()) { paint(P); placeTags(P);
 /* A chart picture for every closed trade: frames the trade with some candles before it, marks entry, stop, target and exit, keeps your drawings */
 const SHOTQ = []; let shotBusy = false;
 const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-function shotTick() { if (shotBusy || !SHOTQ.length || view !== 'chart') return; shotBusy = true; takeTradeShot(SHOTQ.shift()).catch(e => console.warn(e)).finally(() => { shotBusy = false; }); }
+function shotTick() { if (shotBusy || !SHOTQ.length || view !== 'chart') return; shotBusy = true; const t = SHOTQ.shift(); takeTradeShot(t).catch(e => { console.warn(e); shotLog(t, 'error ' + (e && e.message || e)); }).finally(() => { shotBusy = false; }); }
+/* 2026-12-02: a trade picture Claude asked to redraw (needShot) is kept as a job on the trade itself, so closing the app before the
+   chart shows no longer loses it; it's redrawn the next time the chart is open. What happened is logged in settings.shotLog. */
+function shotLog(t, what) { try { const L = SET().shotLog = SET().shotLog || []; L.push({ id: t && t.id, at: Date.now(), what }); if (L.length > 30) L.splice(0, L.length - 30); save(); } catch (e) {} }
+function shotPending() { if (!store || SET().tradeShots === false) return; for (const se of store.sessions) if (se === S()) for (const t of se.trades) if (t.needShot && !SHOTQ.includes(t)) SHOTQ.push(t); }
 async function takeTradeShot(t) {
   let P = visiblePanes().find(x => x.sym === t.sym), back = null;
   // 2026-11-29: the chart showing another symbol (e.g. MES while the trade is MNQ) used to skip the picture for good. Now the chart
   // switches to the trade's symbol just for the picture and straight back.
   if (!P && t.sym && DATA[t.sym] && store.sessions.some(z => z.trades.includes(t) && z === S())) { P = visiblePanes()[0]; if (P) { const c = cfgOf(P); back = { sym: c.sym, tf: c.tf }; c.sym = t.sym; rebuildPane(P, false); } }
-  try { if (P && P.agg.length) await tradeShotOn(P, t); }
+  try { if (P && P.agg.length) await tradeShotOn(P, t); else if (t.needShot) shotLog(t, 'no chart for ' + t.sym); }
   finally { if (back) { const c = cfgOf(P); c.sym = back.sym; c.tf = back.tf; rebuildPane(P, false); } }
 }
 async function tradeShotOn(P, t) {
@@ -2671,7 +2675,7 @@ async function tradeShotOn(P, t) {
     g.fillStyle = 'rgba(19,23,34,.85)'; g.fillRect(10, 30, tw, 24); g.fillStyle = t.pnl >= 0 ? '#5fd3b4' : '#ff7b86'; g.fillText(lab, 18, 47);
     const max = 1400, sc = Math.min(1, max / cv.width), out = document.createElement('canvas'); out.width = Math.round(cv.width * sc); out.height = Math.round(cv.height * sc);
     out.getContext('2d').drawImage(cv, 0, 0, out.width, out.height);
-    await shotPut(t.id, out.toDataURL('image/jpeg', .82)); t.shot = 1; save();
+    await shotPut(t.id, out.toDataURL('image/jpeg', .82)); t.shot = 1; if (t.needShot) { delete t.needShot; shotLog(t, 'redrawn'); } save();
     if (view === 'trades') renderTrades();
   } finally {
     if (keep) ts.setVisibleLogicalRange(keep); P.chart.priceScale('right').applyOptions({ autoScale: auto }); P.sig = '';
@@ -4616,7 +4620,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-02-116';
+const BUILD = '2026-12-02-117';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5189,7 +5193,7 @@ async function jfixFile(k, file) {
       const x = !se ? null : o.kind === 'trade' ? se.trades.find(z => z.id === o.id) : o.kind === 'nt' ? (se.noTrade || []).find(z => z.id === o.id) : o.kind === 'voice' ? (se.voiceLog || []).find(z => z.at === o.id) : null;
       let same = !!x; if (x) for (const f in (o.expect || {})) { const h = await sha256(String(x[f] == null ? '' : x[f])); if (![].concat(o.expect[f]).includes(h)) same = false; }
       if (!same) { skip.push(o.kind + ' ' + o.id); continue; }
-      Object.assign(x, o.set || {}); if (o.reshot && o.kind === 'trade' && SET().tradeShots !== false && !SHOTQ.includes(x)) SHOTQ.push(x); ok++; }   // reshot: the trade picture is made again (e.g. after a result fix)
+      Object.assign(x, o.set || {}); if (o.reshot && o.kind === 'trade') x.needShot = 1; if (o.reshot && o.kind === 'trade' && SET().tradeShots !== false && !SHOTQ.includes(x)) SHOTQ.push(x); ok++; }   // reshot: the trade picture is made again (e.g. after a result fix)
     done.push(F.fix); (SET().fixLog = SET().fixLog || []).push({ fix: F.fix, at: Date.now(), ok, skip }); save();
     if (tjTrade && !$('#tjournal').hidden) { $('#tj-notes').value = tjTrade.notes || ''; $('#tj-said-txt').textContent = fixTerms(tjTrade.said || ''); }   // an open trade shows the corrected notes (so Done keeps them)
     if (view === 'trades') renderTrades(); if (view === 'analytics') renderAnalytics(); if (view === 'live') renderLT();
@@ -5689,6 +5693,7 @@ async function boot() {
   document.body.dataset.view = 'chart';
   applySettings(); jtplRender(); rebuildAll(true); renderAll(); renderFavbar();
   SHOTQ.length = 0; // no pictures for the example trades made at start-up
+  setTimeout(shotPending, 4000); setInterval(shotPending, 20000);   // pictures Claude asked to redraw (see shotLog)
   requestAnimationFrame(paintLoop);
   setTimeout(refillLatest, 1500);
   window.TapeReplay = { notesPlain, journalParse, PANES, draw, S, SET, DATA, ptr, TOOLDEF, tcur, tidyNotes, addNotes, journalText, shotGet, toXY, fixTerms, bestAlt, SHOTQ, openDS: (d) => { select(d, PANES[0]); openDrawSettings(d); } };
