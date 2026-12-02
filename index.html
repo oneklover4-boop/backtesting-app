@@ -4616,7 +4616,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-02-115';
+const BUILD = '2026-12-02-116';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4660,10 +4660,17 @@ async function voiceStop(keep) {
     if (at && at.tg.kind === 'next') { const day = dayOf(at.t), first = sess.positions.concat(sess.trades).filter(z => z.openT >= at.t && dayOf(z.openT) === day).sort((a, b) => a.openT - b.openT)[0];
       if (first) tg = sess.positions.includes(first) ? { kind: 'pos', x: first } : { kind: 'trade', x: first }; } }
   else { tg = at.tg; tAt = at.t; const day = dayOf(at.t);
-    if (tg.kind === 'next') { const tr = sess.trades.filter(z => dayOf(z.closeT) === day && z.closeT >= at.t).sort((a, b) => b.closeT - a.closeT)[0]; if (tr) tg = { kind: 'trade', x: tr }; } }
+    // 2026-12-02: the trade you took after you started talking, even if it is still open (19 Mar 2026: a jump while recording sent the notes to a no-trade day)
+    if (tg.kind === 'next') { const first = sess.positions.concat(sess.trades).filter(z => z.openT >= at.t && dayOf(z.openT) === day).sort((a, b) => a.openT - b.openT)[0];
+      const tr = first || sess.trades.filter(z => dayOf(z.closeT) === day && z.closeT >= at.t).sort((a, b) => b.closeT - a.closeT)[0];
+      if (tr) tg = sess.positions.includes(tr) ? { kind: 'pos', x: tr } : { kind: 'trade', x: tr }; } }
   const genDone = vnGen; L.dest = { k: 'chart', sess: sess.id, tg: { kind: tg.kind, id: tg.x ? tg.x.id : null }, tAt };   // if it can't be written down now, it is saved with this and goes here later
   $('#vp-txt').textContent = (L.cloud ? 'Writing down what you said…' : 'Saving… catching your last words'); const said = (await L.finish()).trim(); if (!vrec) vpillOff();
   if (!said) { if (!L.failed) toast('I didn\'t hear anything, so nothing was saved.'); return; }
+  // 2026-12-02: you tapped Done and took the trade while your words were still being written down (19 Mar 2026): they go to that trade,
+  // not to "your next trade" (that note was left behind and later became a no-trade day)
+  if (tg.kind === 'next') { const day = dayOf(at ? at.t : tAt), from = at ? at.t : tAt, first = sess.positions.concat(sess.trades).filter(z => z.openT >= from && dayOf(z.openT) === day).sort((a, b) => a.openT - b.openT)[0];
+    if (first) tg = sess.positions.includes(first) ? { kind: 'pos', x: first } : { kind: 'trade', x: first }; }
   if (tg.kind === 'pos' && !sess.positions.includes(tg.x)) { const tr = sess.trades.find(z => z.id === tg.x.id); tg = tr ? { kind: 'trade', x: tr } : { kind: 'next' }; }   // the trade closed meanwhile
   if (tg.kind === 'next' && (vnGen !== genDone || (at && at.gen !== vnGen))) { const day = dayOf(tAt), L2 = sess.noTrade = sess.noTrade || []; let nt = L2.find(x => x.day === day);   // that day ended with no trade: the notes stay with it
     if (!nt) { nt = { id: 'N' + uid(), day, t: tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; }
