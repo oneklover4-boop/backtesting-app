@@ -4616,7 +4616,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-01-113';
+const BUILD = '2026-12-01-114';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4914,26 +4914,41 @@ async function transcribe(blob) {
    until it works, and then goes onto the same trade or day. Nothing is removed until its words are in your journal. */
 const REC_P = 'rec~', recBusy = new Set();
 async function recKeys() { try { const db = await idb(); return await new Promise(res => { const rq = db.transaction('shots').objectStore('shots').getAllKeys(IDBKeyRange.bound(REC_P, REC_P + '\uffff')); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]); }); } catch (e) { return []; } }
-async function recSave(L, done, extra) { if (!L.chunks.length) return; const blob = new Blob(L.chunks, { type: L.type });
-  const R = Object.assign({ id: L.id, at: L.t0, upd: Date.now(), dest: L.dest || null, type: blob.type, buf: await blob.arrayBuffer(), done: !!done, tries: 0 }, extra || {});
+async function recSave(L, done, extra) { const P = recPieces(L); if (!P.length) return; const segs = []; for (const b of P) segs.push(await b.arrayBuffer());
+  const R = Object.assign({ id: L.id, at: L.t0, upd: Date.now(), dest: L.dest || null, type: L.type, buf: segs[segs.length - 1], segs, done: !!done, tries: 0 }, extra || {});
   await shotPut(REC_P + L.id, R); }
+/* 2026-12-01: a long recording is sent to the speech service in pieces of about a minute and a half. One 12-minute recording on
+   10 Mar 2026 came back with only its first part written down (the speech model stops early on long audio), so everything said
+   about the next trade was lost. Each piece is a whole recording of its own; the words are joined back together in order. */
+const REC_SEG_MS = 90000;
+const recPieces = (L) => L.segs.concat([L.chunks]).filter(c => c.length).map(c => new Blob(c, { type: L.type }));
+const recBlobs = (R) => (R.segs && R.segs.length ? R.segs : [R.buf]).map(b => new Blob([b], { type: R.type || 'audio/mp4' }));
+async function transcribeAll(blobs) { const out = new Array(blobs.length); let i = 0;   // up to 3 pieces at a time, words kept in order
+  await Promise.all([0, 1, 2].map(async () => { while (i < blobs.length) { const k = i++; out[k] = await transcribe(blobs[k]); } })); return out.map(x => x.trim()).filter(Boolean).join(' '); }
 function cloudListen(onText, onFatal) {
-  const L = { cloud: true, on: true, chunks: [], id: Date.now().toString(36) + uid(), t0: Date.now(), dest: null }, t0 = L.t0; let mr = null, stream = null, tick = 0, saving = false, savedN = 0;
+  const L = { cloud: true, on: true, chunks: [], segs: [], rot: null, id: Date.now().toString(36) + uid(), t0: Date.now(), dest: null }, t0 = L.t0; let mr = null, stream = null, tick = 0, saving = false, savedN = 0;
   recBusy.add(L.id);
   const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
   L.type = mime || 'audio/webm';
   const tracksOff = () => { clearInterval(tick); try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {} };
-  const keep = async () => { if (saving || !L.on || L.chunks.length === savedN) return; saving = true; const n = L.chunks.length; try { await recSave(L, false); savedN = n; } catch (e) {} saving = false; };   // what you've said so far is on the device every 15 s
+  const cnt = () => L.segs.reduce((a, c) => a + c.length, 0) + L.chunks.length;
+  const keep = async () => { if (saving || !L.on || cnt() === savedN) return; saving = true; const n = cnt(); try { await recSave(L, false); savedN = n; } catch (e) {} saving = false; };   // what you've said so far is on the device every 15 s
   const show = () => { const sec = Math.round((Date.now() - t0) / 1000); onText && onText('', `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · tap Done when you've finished`); if (sec && sec % 15 === 0) keep(); };
   L.ready = navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { stream = st; if (!L.on) return tracksOff();
-    mr = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); L.type = mr.mimeType || L.type; mr.ondataavailable = (e) => { if (e.data && e.data.size) L.chunks.push(e.data); }; mr.start(1000); show(); tick = setInterval(show, 1000);
+    startMr(); segAt = Date.now(); show(); tick = setInterval(() => { show(); if (L.on && Date.now() - segAt >= REC_SEG_MS) rotate(); }, 1000);
   }).catch((e) => { L.on = false; tracksOff(); recBusy.delete(L.id); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
+  let segAt = 0;
+  const startMr = () => { const m = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), into = L.chunks = [];
+    m.ondataavailable = (e) => { if (e.data && e.data.size) into.push(e.data); }; L.type = m.mimeType || L.type; m.start(1000); mr = m; };
+  // the piece so far becomes a finished recording (its last bit of sound still lands in it), and a new piece starts straight away
+  const rotate = () => { if (!mr || mr.state === 'inactive') return; const old = mr; segAt = Date.now(); L.segs.push(L.chunks);
+    const p = new Promise(res => { old.onstop = () => res(); }); L.rot = Promise.all([L.rot, p]); try { old.stop(); } catch (e) {}
+    try { startMr(); } catch (e) {} };
   const stopMr = () => new Promise(res => { if (!mr || mr.state === 'inactive') return res(); mr.onstop = () => res(); try { mr.stop(); } catch (e) { res(); } });
-  L.finish = async () => { L.on = false; try { await L.ready; } catch (e) {} await stopMr(); tracksOff();
-    if (!L.chunks.length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
+  L.finish = async () => { L.on = false; try { await L.ready; } catch (e) {} await stopMr(); try { await L.rot; } catch (e) {} tracksOff();
+    if (!recPieces(L).length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
     try { await recSave(L, true); } catch (e) {}   // saved with where it goes BEFORE it is sent
-    const blob = new Blob(L.chunks, { type: L.type });
-    try { const t = fixTerms(await transcribe(blob)); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
+    try { const t = fixTerms(await transcribeAll(recPieces(L))); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
     catch (e) { L.failed = 'Your note couldn\'t be written down yet: ' + (e.message || 'no connection.') + ' It is saved on this device and will be written down by itself onto the same trade as soon as it can.';
       try { await recSave(L, true, { tries: 1, why: e.message || 'no connection' }); } catch (e2) {}
       recBusy.delete(L.id); toast(L.failed); recMeta(); recSoon(3 * 60000); return ''; } };
@@ -4971,7 +4986,7 @@ async function recRetry() {
       if (!R.done && Date.now() - (R.upd || R.at) < 120000) { left++; continue; }   // still being recorded
       if (failed || !R.dest) { left++; continue; }
       recBusy.add(id);
-      try { const said = fixTerms(await transcribe(new Blob([R.buf], { type: R.type || 'audio/mp4' }))).trim();
+      try { const said = fixTerms(await transcribeAll(recBlobs(R))).trim();
         if (!said) { await shotDel(k); continue; }
         const where = recApply(R.dest, said);
         if (!where) { R.why = 'the trade it belongs to isn\'t there yet'; R.text = said; await shotPut(k, R); left++; continue; }
@@ -4983,7 +4998,7 @@ async function recRetry() {
   recMeta(); if (left) recSoon(3 * 60000);
 }
 async function recMeta() {   // what's waiting goes in your journal settings (so the journal auto-save shows Claude), and under Voice notes
-  const W = []; for (const k of await recKeys()) { const R = await shotGet(k); if (R) W.push({ at: R.at, dest: R.dest, done: R.done, tries: R.tries || 0, why: R.why || '', kb: Math.round((R.buf ? R.buf.byteLength : 0) / 1024) }); }
+  const W = []; for (const k of await recKeys()) { const R = await shotGet(k); if (R) W.push({ at: R.at, dest: R.dest, done: R.done, tries: R.tries || 0, why: R.why || '', kb: Math.round((R.segs ? R.segs.reduce((a, b) => a + b.byteLength, 0) : R.buf ? R.buf.byteLength : 0) / 1024) }); }
   if (JSON.stringify(SET().recWaiting || []) !== JSON.stringify(W)) { SET().recWaiting = W; save(); }
   const el = $('#vk-wait'); if (el) { el.hidden = !W.length; el.textContent = W.length ? `${W.length} recording${W.length > 1 ? 's are' : ' is'} saved on this device, waiting to be written down. ${W.length > 1 ? 'They go' : 'It goes'} onto the right trade by ${W.length > 1 ? 'themselves' : 'itself'}.` + (W[0].why ? ' Last try: ' + W[0].why : '') : ''; }
 }
