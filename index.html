@@ -4621,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-03-118';
+const BUILD = '2026-12-03-119';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4978,9 +4978,12 @@ function cloudListen(onText, onFatal) {
   const cnt = () => L.segs.reduce((a, c) => a + c.length, 0) + L.chunks.length;
   const keep = async () => { if (saving || !L.on || cnt() === savedN) return; saving = true; const n = cnt(); try { await recSave(L, false); savedN = n; } catch (e) {} saving = false; };   // what you've said so far is on the device every 15 s
   const show = () => { const sec = Math.round((Date.now() - t0) / 1000); onText && onText('', `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · tap Done when you've finished`); if (sec && sec % 15 === 0) keep(); };
-  L.ready = navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { stream = st; if (!L.on) return tracksOff();
+  /* 2026-12-03: a tap is logged straight away, so a tap where the microphone never starts shows up in micLog too (before, only a
+     recording that had started was logged, so "I pressed it and nothing went" left no trace) */
+  micLog(L, 'tap'); const slow = setTimeout(() => { if (L.on && !stream) { micLog(L, 'mic not starting after 5 s'); onText && onText('', 'The microphone hasn\'t started yet. If this stays, tap Done and tap the mic again.'); } }, 5000);
+  L.ready = navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { clearTimeout(slow); stream = st; if (!L.on) return tracksOff();
     watch(st); startMr(); segAt = Date.now(); micLog(L, 'start'); show(); tick = setInterval(() => { show(); if (L.on && Date.now() - segAt >= REC_SEG_MS) rotate(); check(); }, 1000);
-  }).catch((e) => { L.on = false; tracksOff(); recBusy.delete(L.id); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
+  }).catch((e) => { clearTimeout(slow); micLog(L, 'mic failed to open ' + ((e && e.name) || '')); L.on = false; tracksOff(); recBusy.delete(L.id); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
   let segAt = 0;
   const startMr = () => { const m = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), into = L.chunks = [];
     m.ondataavailable = (e) => { if (e.data && e.data.size) { into.push(e.data); lastData = Date.now(); dn++; } }; m.onerror = (e) => micLog(L, 'recorder error ' + ((e && e.error && e.error.name) || ''));
@@ -5006,7 +5009,7 @@ function cloudListen(onText, onFatal) {
     const p = new Promise(res => { old.onstop = () => res(); }); L.rot = Promise.all([L.rot, p]); try { old.stop(); } catch (e) {}
     if (noNew) { L.chunks = []; return; } try { startMr(); } catch (e) { micLog(L, 'new piece failed ' + ((e && e.name) || '')); } };
   const stopMr = () => new Promise(res => { if (!mr || mr.state === 'inactive') return res(); mr.onstop = () => res(); try { mr.stop(); } catch (e) { res(); } });
-  L.finish = async () => { L.on = false; try { await L.ready; } catch (e) {} await stopMr(); try { await L.rot; } catch (e) {} tracksOff(); micLog(L, 'done ' + recPieces(L).map(b => Math.round(b.size / 1024) + 'KB').join(' '));
+  L.finish = async () => { L.on = false; try { await Promise.race([L.ready, new Promise(r => setTimeout(r, 3000))]); } catch (e) {} if (!stream) micLog(L, 'done before the mic started'); await stopMr(); try { await L.rot; } catch (e) {} tracksOff(); micLog(L, 'done ' + recPieces(L).map(b => Math.round(b.size / 1024) + 'KB').join(' '));
     if (!recPieces(L).length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
     try { await recSave(L, true); } catch (e) {}   // saved with where it goes BEFORE it is sent
     try { const t = fixTerms(await transcribeAll(recPieces(L), L)); save(); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
