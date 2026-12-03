@@ -35,13 +35,17 @@ export default {
     if (file.size > MAX_BYTES) return json(req, 413, { error: { message: 'that recording is too long (10 minutes max)' } });
     const out = new FormData();
     out.append('file', file, file.name || 'note.webm');
-    out.append('model', MODEL);                 // always this model, whatever the page asks for
+    // gpt-4o-transcribe, or whisper-1 when the page sends a piece again because the first try skipped words (2026-12-03)
+    const model = inForm.get('model') === 'whisper-1' ? 'whisper-1' : MODEL;
+    out.append('model', model);
     out.append('language', 'en');
     const prompt = inForm.get('prompt'); if (typeof prompt === 'string') out.append('prompt', prompt.slice(0, 2000));
+    if (model === MODEL) out.append('chunking_strategy', 'auto');   // without it gpt-4o-transcribe drops stretches of talk after pauses
     const lim = await ask({ op: 'check' });
     if (!lim.ok) return json(req, 429, { error: { message: lim.why === 'ip' ? 'you have used today\'s shared mic allowance. It resets at midnight.' : 'the shared mic has reached today\'s limit for everyone. It resets at midnight.' } });
-    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + env.OPENAI_API_KEY }, body: out });
-    const body = await r.text();
+    let r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + env.OPENAI_API_KEY }, body: out });
+    let body = await r.text();
+    if (r.status === 400 && /chunking/i.test(body)) { out.delete('chunking_strategy'); r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + env.OPENAI_API_KEY }, body: out }); body = await r.text(); }
     if (r.ok) await ask({ op: 'add', micros: costMicros(body, file.size) });
     if (r.status === 401) return json(req, 502, { error: { message: 'the shared mic\'s OpenAI key was not accepted' } });
     return new Response(body, { status: r.status, headers: { 'Content-Type': 'application/json', ...cors(req) } });
