@@ -4621,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-03-120';
+const BUILD = '2026-12-03-121';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4933,12 +4933,15 @@ async function transcribe(blob, model) {
    Idea, key levels, DOL…") as if you had said it, and every stretch started on a new line, so "Everything you said" showed lots of
    short lines. Now any run of 5+ words from that list is taken out, and the words run on as normal sentences. */
 const PROMPT_W = new Set(CLOUD_PROMPT.split(/[,:.]/).map(x => x.trim().toLowerCase().replace(/^words used$/, '')).filter(Boolean).concat(['bias', 'dol', '1m', '5m', '15m', '4h', 'buy-side', 'sell-side', 'a plus dol']));
-function cleanSaid(t) {
+function stripEcho(t) {   // takes the speech prompt out wherever it shows up, keeps everything else (line breaks too)
   t = String(t || '').replace(/Trading journal for ICT-style futures trading on MNQ and MES\.?/gi, ' ').replace(/Note headings said aloud:|Words used:/gi, ' ');
-  t = t.replace(/(?:[^,.!?\n]{1,30},\s*){4,}[^,.!?\n]{1,30}[.]?/g, (m) => { const w = m.replace(/\.$/, '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-    return w.filter(x => PROMPT_W.has(x)).length >= Math.max(5, w.length * 0.8) ? ' ' : m; });
-  return t.replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return t.replace(/(?:[^,.!?\n]{1,30},[ \t]*){4,}[^,.!?\n]{1,30}[.]?/g, (m) => { const it = m.replace(/\.$/, '').split(','), inW = (x) => PROMPT_W.has(x.trim().toLowerCase());
+    if (it.filter(inW).length < Math.max(5, it.length * 0.8)) return m;
+    const a = it.findIndex(inW), b = it.length - 1 - it.slice().reverse().findIndex(inW);   // only the list itself goes: your words either side of it stay
+    const pre = it.slice(0, a).join(',').replace(/\s*\b(?:Bias|Confirmation|Words used)\s*$/i, ''), post = it.slice(b + 1).join(',');
+    return (pre ? pre + ' ' : ' ') + (post ? post.trim() + ' ' : ''); }).replace(/[ \t]{2,}/g, ' ');
 }
+function cleanSaid(t) { return stripEcho(t).replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim(); }
 /* 2026-11-29: a recording is never lost. It is saved on this device (IndexedDB, as 'rec~<id>') while you talk and when you tap Done,
    together with where its notes belong. If it can't be written down (no connection, the shared mic's daily limit, the app closed or
    updated meanwhile) it stays saved and is tried again by itself (when the app opens, when you come back to it, every few minutes)
