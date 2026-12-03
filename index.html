@@ -1433,7 +1433,7 @@ function closePos(sess, p, px, t, reason) {
   const pnl = be ? 0 : gross - fees;
   sess.trades.push({ id: p.id, sym: p.sym, side: p.side, qty: p.qty, entry: p.entry, exit: px, sl: p.initSl, tp: p.initTp, finalSl: p.sl, finalTp: p.tp,
     openT: p.openT, closeT: t, at: Date.now(), pnl, fees, riskUsd: p.riskUsd, r: p.riskUsd ? pnl / p.riskUsd : null, mae: p.mae, mfe: p.mfe, reason, notes: '', tags: '', ...(p.snaps ? { snaps: p.snaps, snapId: p.snapId } : {}) });
-  if (p.notes) { const tr = sess.trades[sess.trades.length - 1]; tr.said = p.said || (RE_TPL.test(p.notes) ? '' : p.notes); tr.notes = tidyNotes(plainOf(p.notes), tr); tr.nNotes = p.nNotes;
+  if (p.notes) { const tr = sess.trades[sess.trades.length - 1]; tr.said = p.said || (RE_TPL.test(p.notes) ? '' : p.notes); tr.notes = tidyNotes(plainOf(p.notes), tr); tr.nNotes = p.nNotes; if (p.aiF) tr.aiF = p.aiF;
     if (store && useTpl()) btAiFill(() => tr.notes, v => { tr.notes = v; save(); if (tjTrade === tr && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, tr); }   // fill the headings again from everything said, now it's a trade
   sess.positions = sess.positions.filter(x => x !== p);
   if (store && SET().tradeShots !== false) SHOTQ.push(sess.trades[sess.trades.length - 1]);
@@ -1442,7 +1442,8 @@ function openPos(sess, o, px, t) {
   const pv = INSTR[o.sym].pv;
   const p = { id: uid(), sym: o.sym, side: o.side, qty: o.qty, entry: px, sl: o.sl, tp: o.tp, initSl: o.sl, initTp: o.tp, openT: t, mae: 0, mfe: 0, fresh: true,
     riskUsd: o.sl != null ? Math.abs(px - o.sl) * o.qty * pv : null };
-  if (sess.idea) { p.notes = sess.idea; p.said = sess.ideaSaid || ''; sess.idea = ''; sess.ideaSaid = ''; }
+  if (sess.idea) { p.notes = sess.idea; p.said = sess.ideaSaid || ''; if (sess.ideaAiF) p.aiF = sess.ideaAiF; sess.idea = ''; sess.ideaSaid = ''; }
+  delete sess.ideaAiF;
   if (sess.ideaSnaps) { p.snaps = sess.ideaSnaps; p.snapId = sess.ideaSnapId; sess.ideaSnaps = 0; sess.ideaSnapId = null; }   // chart screenshots taken before the trade go with it
   sess.positions.push(p);
   return p;
@@ -4424,7 +4425,7 @@ async function ltSave() {
   save(); ltClose(); toast('Trade saved.'); if (view === 'live') renderLT();
 }
 function ltStopRec() { if (ltRec) { ltRec.cancel(); ltRec = null; } $('#lt-mic').classList.remove('rec'); $('#lt-mic span').textContent = 'Speak your notes'; }
-function ltApply(said) { said = (said || '').trim(); if (said && ltDraft) { ltDraft.said = ((ltDraft.said || '') + ' ' + said).trim(); $('#lt-notes').value = addNotes($('#lt-notes').value, said, ltNoteTrade()); const D = ltDraft; tplAiFill(() => $('#lt-notes').value, v => { if (ltDraft === D) $('#lt-notes').value = v; }); } $('#lt-live').textContent = said ? 'Notes sorted. Edit anything you like.' : 'I didn\'t hear anything.'; }
+function ltApply(said) { said = (said || '').trim(); if (said && ltDraft) { ltDraft.said = ((ltDraft.said || '') + ' ' + said).trim(); $('#lt-notes').value = addNotes($('#lt-notes').value, said, ltNoteTrade()); const D = ltDraft; tplAiFill(() => $('#lt-notes').value, v => { if (ltDraft === D) $('#lt-notes').value = v; }, '', D); } $('#lt-live').textContent = said ? 'Notes sorted. Edit anything you like.' : 'I didn\'t hear anything.'; }
 async function ltFlush() { if (ltRec) { const L = ltRec; ltRec = null; ltStopRec(); ltApply(await L.finish()); } }
 function ltNoteTrade() { const x = ltRead(); return { ...x, live: 1, r: x.rrMade, exit: x.exit, pnl: x.pnl ?? 0, reason: x.be ? 'BE' : 'Live', openT: x.openT || etNow(), closeT: x.closeT ?? x.openT }; }
 function ltClose() {
@@ -4620,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-02-117';
+const BUILD = '2026-12-03-118';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4691,8 +4692,8 @@ function voicePut(sess, tg, tAt, said, quiet) {
   else { sess.ideaSaid = add(sess.ideaSaid); sess.idea = addNotes(sess.idea, said, null); where = 'your next trade'; if (!quiet) toast(`Note ${sess.voiceLog.filter(v => dayOf(v.t) === dayOf(sess.cursorT)).length} for today saved. It goes with your next trade, and every note is kept in the day's log.`); }
   save();
   // then the better summary, written from everything you said
-  if (tg.kind === 'next') btAiFill(() => sess.idea, v => { sess.idea = v; save(); }, null);
-  else if (tg.kind === 'nt') btAiFill(() => tg.x.notes, v => { tg.x.notes = v; save(); if (tjTrade === tg.x && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, null);
+  if (tg.kind === 'next') btAiFill(() => sess.idea, v => { sess.idea = v; save(); }, { said: '', get aiF() { return sess.ideaAiF; }, set aiF(v) { sess.ideaAiF = v; } });
+  else if (tg.kind === 'nt') btAiFill(() => tg.x.notes, v => { tg.x.notes = v; save(); if (tjTrade === tg.x && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, tg.x);
   else btAiFill(() => tg.x.notes, v => { tg.x.notes = v; save(); if (tjTrade === tg.x && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, tg.x);
   return where;
 }
@@ -4702,13 +4703,13 @@ function vnNewSession(force) { const sess = S(), day = Math.floor(((sess.cursorT
   if (!force && day === vnDay) return; const first = vnDay === null; vnDay = day; if (first && !force) return;   // just opened the page: keep today's notes
   if (sess.positions.length) return;
   if (sess.idea || sess.ideaSaid || sess.ideaSnaps) ntKeep(sess, false);   // notes that never became a trade are kept as a no-trade day
-  sess.idea = ''; sess.ideaSaid = ''; vnGen++; }   // a recording still going (or being written down) goes to the day it started on
+  sess.idea = ''; sess.ideaSaid = ''; delete sess.ideaAiF; vnGen++; }   // a recording still going (or being written down) goes to the day it started on
 /* No-trade days: what you said on a day (or session) you didn't take a trade */
 function ntKeep(sess, manual) {
   const last = (sess.voiceLog || []).filter(v => !v.to).slice(-1)[0], t = manual || !last ? sess.cursorT : last.t, day = dayOf(t);
   const L = sess.noTrade = sess.noTrade || [], same = L.find(x => x.day === day);
   if (same) { if (sess.ideaSaid) { same.said = [same.said, sess.ideaSaid].filter(Boolean).join('\n'); same.notes = addNotes(same.notes, sess.ideaSaid, null); } if (manual) { same.m = 1; same.t = Math.max(same.t, t); } }
-  else L.push({ id: 'N' + uid(), day, t, m: manual ? 1 : 0, notes: sess.idea || (sess.ideaSaid ? addNotes('', sess.ideaSaid, null) : ''), said: sess.ideaSaid || '' });
+  else L.push({ id: 'N' + uid(), day, t, m: manual ? 1 : 0, notes: sess.idea || (sess.ideaSaid ? addNotes('', sess.ideaSaid, null) : ''), said: sess.ideaSaid || '', ...(sess.idea && sess.ideaAiF ? { aiF: sess.ideaAiF } : {}) });
   L.sort((a, b) => a.day < b.day ? -1 : 1);
   const tgt = same || L.find(x => x.day === day);
   if (sess.ideaSnaps) { const from = { snapId: sess.ideaSnapId, snaps: sess.ideaSnaps };   // chart screenshots from a day with no trade stay with that day
@@ -4731,7 +4732,10 @@ function micHelp() {
 }
 $('#mh-close').addEventListener('click', () => { $('#michelp').hidden = true; });
 $('#mh-try').addEventListener('click', () => { $('#michelp').hidden = true; micBlocked = false; voiceStart(); });
-$('#vp-done').addEventListener('click', () => voiceStop(true)); $('#vp-cancel').addEventListener('click', () => voiceStop(false));
+$('#vp-done').addEventListener('click', () => voiceStop(true)); $('#vp-cancel').addEventListener('click', () => {   // 2026-12-03: one tap on Cancel threw a whole recording away; after 5 s of talking it needs a second tap
+  const L = vrec, sec = L && L.t0 ? Math.round((Date.now() - L.t0) / 1000) : 0, b = $('#vp-cancel');
+  if (sec >= 5 && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Throw away?'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Cancel'; }, 4000); return; }
+  delete b.dataset.sure; b.textContent = 'Cancel'; voiceStop(false); });
 $('#tj-close').addEventListener('click', closeJournal);
 /* Change a backtest trade's result after a misclick: win (target), loss (stop), break even or any exit price. Undo goes back one change. */
 const TRADE_EDIT_LOCKED = true; // the owner asked: backtest trades can never be edited, even if asked later
@@ -4912,11 +4916,14 @@ const voiceKey = () => { try { return localStorage.getItem(VKEY) || ''; } catch 
 const VPROXY = 'https://tape-voice.oneklover4.workers.dev';   // the shared mic helper (voice-helper/)
 const cloudOn = () => !!(voiceKey() || VPROXY);   // everyone gets the shared engine; your own key is used instead if you saved one
 const CLOUD_PROMPT = 'Trading journal for ICT-style futures trading on MNQ and MES. Note headings said aloud: Confirmation, Daily bias, Manipulated into, Manipulation, Bias, Idea, key levels, DOL, Trigger, What I took my trade off, Goal, My target, Confirmed by, The confirmation, Reasoning, Where and why for TP and SL, Confidence, Whole idea together, A plus DOL, AMD/PO3, True manip, PD array, SMT, LTF LRL, CISD. Words used: Bias, bullish, bearish, Idea, key levels, DOL, draw on liquidity, Trigger, Goal, Confirmed by, Reasoning, Confidence, Whole idea, A plus DOL, AMD, PO3, true manip, PD array, SMT, LTF LRL, CISD, iFVG, FVG, BPR, displacement, PDH, PDL, PWH, PWL, BSL, SSL, buy side, sell side, liquidity, Asia high, Asia low, London high, London low, NY AM, killzone, order block, breaker, OTE, MSS, BOS, CHoCH, NWOG, NDOG, 1 minute, 5 minute, 15 minute, 4H.';
-async function transcribe(blob) {
+async function transcribe(blob, model) {
   const ext = /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm';
-  const fd = new FormData(); fd.append('file', blob, 'note.' + ext); fd.append('model', 'gpt-4o-transcribe'); fd.append('language', 'en'); fd.append('prompt', CLOUD_PROMPT);
-  const own = voiceKey(), r = own ? await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + own }, body: fd })
+  model = model || 'gpt-4o-transcribe';
+  const fd = new FormData(); fd.append('file', blob, 'note.' + ext); fd.append('model', model); fd.append('language', 'en'); fd.append('prompt', CLOUD_PROMPT);
+  if (model === 'gpt-4o-transcribe') fd.append('chunking_strategy', 'auto');   // 2026-12-03: without this the model drops whole stretches of talk after a pause (sent as one block)
+  const own = voiceKey(); let r = own ? await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + own }, body: fd })
     : await fetch(VPROXY.replace(/\/$/, '') + '/transcribe', { method: 'POST', body: fd });
+  if (own && r.status === 400 && fd.has('chunking_strategy')) { fd.delete('chunking_strategy'); r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + own }, body: fd }); }
   if (!r.ok) { let m = ''; try { m = (await r.json()).error.message || ''; } catch (e) {}
     throw new Error(r.status === 401 ? (own ? 'the voice key wasn\'t accepted. Check it in Sessions > Voice notes.' : 'the shared mic refused it.') : r.status === 429 ? (own ? 'the OpenAI account has no credit left. Add credit at platform.openai.com > Billing.' : (m || 'the shared mic is out of credit for now.')) : 'the speech service said: ' + (m || 'error ' + r.status)); }
   // 2026-11-29: on a quiet or short recording the speech model sometimes writes out its own word list (the prompt above) as if you'd said it
@@ -4937,9 +4944,27 @@ async function recSave(L, done, extra) { const P = recPieces(L); if (!P.length) 
 const REC_SEG_MS = 90000;
 const recPieces = (L) => L.segs.concat([L.chunks]).filter(c => c.length).map(c => new Blob(c, { type: L.type }));
 const recBlobs = (R) => (R.segs && R.segs.length ? R.segs : [R.buf]).map(b => new Blob([b], { type: R.type || 'audio/mp4' }));
-async function transcribeAll(blobs, L) { const out = new Array(blobs.length); let i = 0;   // up to 3 pieces at a time, words kept in order
-  await Promise.all([0, 1, 2].map(async () => { while (i < blobs.length) { const k = i++; out[k] = await transcribe(blobs[k]); } }));
-  if (L) micLog(L, 'words per piece ' + out.map(x => (x.trim().match(/\S+/g) || []).length).join(' '));
+/* 2026-12-03: how many seconds of a piece actually have someone talking in them (loudness every 50 ms, against the quiet parts of
+   the same piece). On 3 Dec a 60-second recording came back as 21 words and a 40-second piece as none: the speech model had
+   skipped stretches after pauses. A piece with far fewer words than its talking time is sent again (see transcribeAll). */
+let decCtx = null;
+async function voicedSecs(blob) {
+  try { decCtx = decCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const ab = await blob.arrayBuffer(), buf = await new Promise((res, rej) => { const p = decCtx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
+    const d = buf.getChannelData(0), fr = Math.max(1, Math.round(buf.sampleRate * 0.05)), rms = [];
+    for (let i = 0; i + fr <= d.length; i += fr) { let a = 0; for (let j = i; j < i + fr; j += 4) a += d[j] * d[j]; rms.push(Math.sqrt(a / (fr / 4))); }
+    if (!rms.length) return { dur: buf.duration, voiced: 0 };
+    const srt = rms.slice().sort((a, b) => a - b), floor = srt[Math.floor(srt.length * 0.2)], th = Math.max(0.008, floor * 3);
+    return { dur: buf.duration, voiced: rms.filter(x => x > th).length * 0.05 };
+  } catch (e) { return null; } }
+async function transcribeAll(blobs, L) { const out = new Array(blobs.length), info = []; let i = 0;   // up to 3 pieces at a time, words kept in order
+  const nw = (x) => (String(x || '').trim().match(/\S+/g) || []).length;
+  await Promise.all([0, 1, 2].map(async () => { while (i < blobs.length) { const k = i++; out[k] = await transcribe(blobs[k]);
+    // too few words for the talking in it: the speech model skipped part of it, so write it down again with a second engine and keep the fuller one
+    const v = await voicedSecs(blobs[k]); info[k] = v ? Math.round(v.voiced) + 's' : '?';
+    if (v && v.voiced >= 5 && nw(out[k]) < v.voiced * 1.2) { try { const again = await transcribe(blobs[k], 'whisper-1'); info[k] += ' redo ' + nw(out[k]) + '>' + nw(again);
+      if (nw(again) > nw(out[k]) * 1.15) out[k] = again; } catch (e) { info[k] += ' redo failed'; } } } }));
+  if (L) micLog(L, 'words per piece ' + out.map(nw).join(' ') + ' · talking ' + info.join(' '));
   return out.map(x => x.trim()).filter(Boolean).join(' '); }
 function micLog(L, ev) { try { const g = SET().micLog = SET().micLog || []; g.push({ rec: L.id, at: Date.now(), s: Math.round((Date.now() - L.t0) / 1000), ev }); if (g.length > 120) g.splice(0, g.length - 120); } catch (e) {} }
 function cloudListen(onText, onFatal) {
@@ -4985,10 +5010,10 @@ function cloudListen(onText, onFatal) {
     if (!recPieces(L).length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
     try { await recSave(L, true); } catch (e) {}   // saved with where it goes BEFORE it is sent
     try { const t = fixTerms(await transcribeAll(recPieces(L), L)); save(); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
-    catch (e) { L.failed = 'Your note couldn\'t be written down yet: ' + (e.message || 'no connection.') + ' It is saved on this device and will be written down by itself onto the same trade as soon as it can.';
+    catch (e) { micLog(L, 'not written down yet: ' + (e.message || 'no connection')); L.failed = 'Your note couldn\'t be written down yet: ' + (e.message || 'no connection.') + ' It is saved on this device and will be written down by itself onto the same trade as soon as it can.';
       try { await recSave(L, true, { tries: 1, why: e.message || 'no connection' }); } catch (e2) {}
       recBusy.delete(L.id); toast(L.failed); recMeta(); recSoon(3 * 60000); return ''; } };
-  L.cancel = () => { L.on = false; stopMr(); tracksOff(); recBusy.delete(L.id); shotDel(REC_P + L.id); };   // you tapped cancel: nothing kept
+  L.cancel = () => { if (L.on) micLog(L, 'cancelled'); L.on = false; stopMr(); tracksOff(); recBusy.delete(L.id); shotDel(REC_P + L.id); };   // you tapped cancel: nothing kept
   L.text = () => '';
   return L;
 }
@@ -4998,7 +5023,7 @@ function recApply(d, said) {
   if (!d || !store) return '';
   if (d.k === 'live') { if (ltDraft && ltDraft.id === d.id && !$('#ltedit').hidden) { ltApply(said); return 'the live trade you have open'; }
     const t = LIVE().trades.find(z => z.id === d.id); if (!t) return '';
-    t.said = ((t.said || '') + ' ' + said).trim(); t.notes = addNotes(t.notes || '', said, t); tplAiFill(() => t.notes, v => { t.notes = v; save(); }); return 'your live ' + tradeName(t) + ' trade'; }
+    t.said = ((t.said || '') + ' ' + said).trim(); t.notes = addNotes(t.notes || '', said, t); tplAiFill(() => t.notes, v => { t.notes = v; save(); }, '', t); return 'your live ' + tradeName(t) + ' trade'; }
   const se = store.sessions.find(z => z.id === d.sess); if (!se) return '';
   if (d.k === 'bt') { const t = se.trades.find(z => z.id === d.id) || se.positions.find(z => z.id === d.id); if (!t) return '';
     if (tjTrade === t && !$('#tjournal').hidden) { tjApply(said); return 'your ' + tradeName(t) + ' trade'; }
@@ -5022,7 +5047,7 @@ async function recRetry() {
       if (!R.done && Date.now() - (R.upd || R.at) < 120000) { left++; continue; }   // still being recorded
       if (failed || !R.dest) { left++; continue; }
       recBusy.add(id);
-      try { const said = fixTerms(await transcribeAll(recBlobs(R))).trim();
+      try { const said = fixTerms(await transcribeAll(recBlobs(R), { id: id, t0: R.at })).trim();
         if (!said) { await shotDel(k); continue; }
         const where = recApply(R.dest, said);
         if (!where) { R.why = 'the trade it belongs to isn\'t there yet'; R.text = said; await shotPut(k, R); left++; continue; }
@@ -5481,17 +5506,24 @@ async function tplAi(said, f) {
   return n;
 }
 /* After a recording: ask for the smart fill, and put it in only if the notes haven't changed in the meantime */
-async function tplAiFill(get, put, raw) {   // raw: everything said, word for word, if the notes don't hold it (older trades)
+async function tplAiFill(get, put, raw, keep) {   // raw: everything said, word for word, if the notes don't hold it (older trades). keep: the trade/day the notes belong to (remembers what the AI wrote, in keep.aiF)
   if (!useTpl() || !cloudOn()) return false; const cur = get(); if (!RE_TPL.test(cur || '')) return false;
   const P = tplSplit(cur), said = (P.whole || fixTerms(String(raw || ''))).trim(); if (!said) return false;
   let n; try { n = await tplAi(said, P.f); } catch (e) { return false; }
   // the notes may have changed while waiting (another recording, a trade closing): fill in on top of what's there now, but never over a heading you changed in the meantime
   const now = get(), Q = RE_TPL.test(now || '') ? tplSplit(now) : P;
-  for (const k in n) if ((Q.f[k] || '') === (P.f[k] || '')) Q.f[k] = n[k];
+  /* 2026-12-03 (user: "every time I fill in Why for the trade by hand, or it fills itself, it disappears after"): every new recording
+     used to fill EVERY heading fresh, so a heading the AI had no answer for this time (Why for the trade when the keyword wasn't in
+     that bit of talk) was wiped, and so was anything you typed. Now the AI never empties a heading, and it only changes a heading
+     that is empty or still holds exactly what the AI itself wrote there last time. What you typed is never replaced. */
+  const ai = (keep && keep.aiF) || {}, mine = (k) => ai[k] != null ? (Q.f[k] || '') !== ai[k] : !!(Q.f[k] || '');   // a heading with text the AI didn't write = yours
+  let wrote = false;
+  for (const k in n) { if (!n[k] || (Q.f[k] || '') !== (P.f[k] || '') || mine(k)) continue; Q.f[k] = n[k]; ai[k] = n[k]; wrote = true; }
+  if (keep && wrote) keep.aiF = ai;
   const out = tplFormat(Q.f, Q.whole || said); if (out !== now) put(out); return true;
 }
 async function btAiFill(get, put, t) {
-  if (useTpl()) return tplAiFill(get, put, t && t.said);
+  if (useTpl()) return tplAiFill(get, put, t && t.said, t);
   if (!btMode(t) || !cloudOn()) return; const cur = get(); if (!RE_SAID.test(cur || '')) return;
   const P = btSplit(cur); if (!P.said) return;
   let n; try { n = await btAi(P.said, P.f); } catch (e) { return; }
@@ -5528,7 +5560,7 @@ async function refillLatest() {
   const all = []; for (const ss of store.sessions || []) for (const t of ss.trades || []) if (RE_TPL.test(t.notes || '') && (tplSplit(t.notes).whole || t.said)) all.push(t);
   all.sort((a, b) => (b.at || 0) - (a.at || 0));
   const pick = all.slice(0, 3); if (!pick.length) { SET().refill1122e = 1; save(); return; }
-  let done = 0; for (const t of pick) if (await tplAiFill(() => t.notes, v => { t.notes = v; }, t.said)) done++;
+  let done = 0; for (const t of pick) if (await tplAiFill(() => t.notes, v => { t.notes = v; }, t.said, t)) done++;
   if (done < pick.length) return;   // offline or the helper didn't answer: try again next time the app opens
   SET().refill1122e = 1; save(); if (view === 'trades') renderTrades();
   toast(`Filled the headings on your ${done} latest backtest trade${done > 1 ? 's' : ''} from what you said.`);
