@@ -4621,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-08-122';
+const BUILD = '2026-12-08-123';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4988,9 +4988,20 @@ async function voicedSecs(blob) {
     const srt = rms.slice().sort((a, b) => a - b), floor = srt[Math.floor(srt.length * 0.2)], th = Math.max(0.008, floor * 3);
     return { dur: buf.duration, voiced: rms.filter(x => x > th).length * 0.05 };
   } catch (e) { return null; } }
+/* 2026-12-08: a 7-minute recording (Mon 13 Apr 2026 trade) failed as a whole with 'Load failed' because ONE of its pieces lost its
+   connection: you'd tapped Done and gone to another app, and the iPad stops a page's uploads when it isn't on screen. Now a piece
+   whose upload drops is tried again by itself (up to 4 times), and if the app isn't on screen it waits until you're back first.
+   Only a dropped connection is retried here; an answer from the speech service (out of credit, refused) is not. */
+const waitVisible = (ms) => new Promise(res => { if (document.visibilityState === 'visible') return res(); const t = setTimeout(go, ms);
+  function go() { clearTimeout(t); document.removeEventListener('visibilitychange', on); res(); } function on() { if (document.visibilityState === 'visible') setTimeout(go, 1500); }
+  document.addEventListener('visibilitychange', on); });
+async function sendHard(fn, L, k) { for (let n = 1; ; n++) { try { return await fn(); } catch (e) {
+  if (!(e instanceof TypeError) || n >= 4) throw e;   // fetch's own error (Load failed / network) is a TypeError
+  if (L) micLog(L, 'piece ' + (k + 1) + ' upload dropped (' + (e.message || 'no connection') + '), trying again');
+  await waitVisible(10 * 60000); await new Promise(r => setTimeout(r, 2000 * n)); } } }
 async function transcribeAll(blobs, L) { const out = new Array(blobs.length), info = []; let i = 0;   // up to 3 pieces at a time, words kept in order
   const nw = (x) => (String(x || '').trim().match(/\S+/g) || []).length;
-  await Promise.all([0, 1, 2].map(async () => { while (i < blobs.length) { const k = i++; out[k] = await transcribe(blobs[k]);
+  await Promise.all([0, 1, 2].map(async () => { while (i < blobs.length) { const k = i++; out[k] = await sendHard(() => transcribe(blobs[k]), L, k);
     // too few words for the talking in it: the speech model skipped part of it, so write it down again with a second engine and keep the fuller one
     const v = await voicedSecs(blobs[k]); info[k] = v ? Math.round(v.voiced) + 's' : '?';
     if (v && v.voiced >= 5 && nw(out[k]) < v.voiced * 1.2) { try { const again = await transcribe(blobs[k], 'whisper-1'); info[k] += ' redo ' + nw(out[k]) + '>' + nw(again);
