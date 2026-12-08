@@ -4621,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-03-121';
+const BUILD = '2026-12-08-122';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4681,8 +4681,26 @@ async function voiceStop(keep) {
     if (!nt) { nt = { id: 'N' + uid(), day, t: tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; }
   voicePut(sess, tg, tAt, said, false);
 }
+/* 2026-12-08: one recording that talks about two trades of the same day (Wed 8 Apr 2026: "Right, why for the second trade ...")
+   is split where you say "second trade" / "third trade" (or "second one"): each part goes to that trade. No such words: all stays on the first. */
+const SPLIT_KW = /(?:\b(?:right|so|now|okay|ok|and|well|alright)[,.]?\s+)*(?:(?:what was )?(?:the )?(?:why|reason)\s+(?:for|of)\s+|coming into\s+|onto\s+|for\s+)?\b(?:the|this|my)\s+(second|2nd|third|3rd|fourth|4th)\s+(?:trade|one)\b/i;
+function voiceSplit(sess, tg, said) {
+  if (!tg || (tg.kind !== 'trade' && tg.kind !== 'pos') || !tg.x) return null;
+  const day = dayOf(tg.x.openT), later = sess.trades.concat(sess.positions).filter(z => z !== tg.x && z.id !== tg.x.id && z.openT > tg.x.openT && dayOf(z.openT) === day).sort((a, b) => a.openT - b.openT);
+  if (!later.length) return null;
+  const parts = []; let rest = said;
+  for (const z of later) { const m = rest.match(SPLIT_KW); if (!m || m.index < 20) break;
+    parts.push(rest.slice(0, m.index).trim()); rest = rest.slice(m.index).trim(); parts.push(z); }
+  if (!parts.length) return null;
+  const out = [{ tg, said: parts[0] }]; for (let i = 1; i < parts.length; i += 2) { const z = parts[i], txt = i + 1 < parts.length ? parts[i + 1] : rest;
+    out.push({ tg: sess.positions.includes(z) ? { kind: 'pos', x: z } : { kind: 'trade', x: z }, said: txt }); }
+  return out.filter(o => o.said); }
 /* Puts what you said onto a trade, a no-trade day or your next trade's notes (quiet: a saved recording written down later; returns where it went) */
 function voicePut(sess, tg, tAt, said, quiet) {
+  const sp = voiceSplit(sess, tg, said); if (sp && sp.length > 1) { const w = sp.map((o, i) => voicePut1(sess, o.tg, tAt, o.said, true));
+    if (!quiet) toast(`You talked about ${sp.length} trades, so your notes were split: each part went to its own trade.`); return w.join(' and '); }
+  return voicePut1(sess, tg, tAt, said, quiet); }
+function voicePut1(sess, tg, tAt, said, quiet) {
   const nm = tradeName; let where = '';
   (sess.voiceLog = sess.voiceLog || []).push({ t: tAt, at: Date.now(), txt: fixTerms(said), to: tg.x ? tg.x.id : null });
   const end = (x) => /[.!?]$/.test(x) ? x : x + '.', add = (old) => old ? end(old.trim()) + '\n' + end(said) : end(said), cnt = (x) => (x.match(/[.!?](\s|$)/g) || []).length;
