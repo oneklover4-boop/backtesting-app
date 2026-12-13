@@ -1432,7 +1432,7 @@ function closePos(sess, p, px, t, reason) {
   const be = reason === 'BE', fees = be ? 0 : sess.comm * p.qty * 2;
   const pnl = be ? 0 : gross - fees;
   sess.trades.push({ id: p.id, sym: p.sym, side: p.side, qty: p.qty, entry: p.entry, exit: px, sl: p.initSl, tp: p.initTp, finalSl: p.sl, finalTp: p.tp,
-    openT: p.openT, closeT: t, at: Date.now(), pnl, fees, riskUsd: p.riskUsd, r: p.riskUsd ? pnl / p.riskUsd : null, mae: p.mae, mfe: p.mfe, reason, notes: '', tags: '', ...(p.snaps ? { snaps: p.snaps, snapId: p.snapId } : {}) });
+    openT: p.openT, closeT: t, ...(p.openAt ? { openAt: p.openAt } : {}), at: Date.now(), pnl, fees, riskUsd: p.riskUsd, r: p.riskUsd ? pnl / p.riskUsd : null, mae: p.mae, mfe: p.mfe, reason, notes: '', tags: '', ...(p.snaps ? { snaps: p.snaps, snapId: p.snapId } : {}) });
   if (p.notes) { const tr = sess.trades[sess.trades.length - 1]; tr.said = p.said || (RE_TPL.test(p.notes) ? '' : p.notes); tr.notes = tidyNotes(plainOf(p.notes), tr); tr.nNotes = p.nNotes; if (p.aiF) tr.aiF = p.aiF;
     if (store && useTpl()) btAiFill(() => tr.notes, v => { tr.notes = v; save(); if (tjTrade === tr && !$('#tjournal').hidden) $('#tj-notes').value = v; if (view === 'trades') renderTrades(); }, tr); }   // fill the headings again from everything said, now it's a trade
   sess.positions = sess.positions.filter(x => x !== p);
@@ -1440,7 +1440,7 @@ function closePos(sess, p, px, t, reason) {
 }
 function openPos(sess, o, px, t) {
   const pv = INSTR[o.sym].pv;
-  const p = { id: uid(), sym: o.sym, side: o.side, qty: o.qty, entry: px, sl: o.sl, tp: o.tp, initSl: o.sl, initTp: o.tp, openT: t, mae: 0, mfe: 0, fresh: true,
+  const p = { id: uid(), sym: o.sym, side: o.side, qty: o.qty, entry: px, sl: o.sl, tp: o.tp, initSl: o.sl, initTp: o.tp, openT: t, openAt: Date.now(), mae: 0, mfe: 0, fresh: true,
     riskUsd: o.sl != null ? Math.abs(px - o.sl) * o.qty * pv : null };
   if (sess.idea) { p.notes = sess.idea; p.said = sess.ideaSaid || ''; if (sess.ideaAiF) p.aiF = sess.ideaAiF; sess.idea = ''; sess.ideaSaid = ''; }
   delete sess.ideaAiF;
@@ -4621,7 +4621,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-08-122';
+const BUILD = '2026-12-13-124';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -4679,7 +4679,7 @@ async function voiceStop(keep) {
   if (tg.kind === 'pos' && !sess.positions.includes(tg.x)) { const tr = sess.trades.find(z => z.id === tg.x.id); tg = tr ? { kind: 'trade', x: tr } : { kind: 'next' }; }   // the trade closed meanwhile
   if (tg.kind === 'next' && (vnGen !== genDone || (at && at.gen !== vnGen))) { const day = dayOf(tAt), L2 = sess.noTrade = sess.noTrade || []; let nt = L2.find(x => x.day === day);   // that day ended with no trade: the notes stay with it
     if (!nt) { nt = { id: 'N' + uid(), day, t: tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; }
-  voicePut(sess, tg, tAt, said, false);
+  voicePut(sess, tg, tAt, said, false, L.tl);
 }
 /* 2026-12-08: one recording that talks about two trades of the same day (Wed 8 Apr 2026: "Right, why for the second trade ...")
    is split where you say "second trade" / "third trade" (or "second one"): each part goes to that trade. No such words: all stays on the first. */
@@ -4695,9 +4695,38 @@ function voiceSplit(sess, tg, said) {
   const out = [{ tg, said: parts[0] }]; for (let i = 1; i < parts.length; i += 2) { const z = parts[i], txt = i + 1 < parts.length ? parts[i + 1] : rest;
     out.push({ tg: sess.positions.includes(z) ? { kind: 'pos', x: z } : { kind: 'trade', x: z }, said: txt }); }
   return out.filter(o => o.said); }
+/* 2026-12-13: one 12-minute recording on Mon 20 Apr 2026 ran through BOTH trades without the words "second trade", so it all went on
+   the first trade (and the AI filled its headings with the second trade's answers). Now, if trades of that day closed while you
+   were still recording, the recording is split by WHEN things happened: each trade keeps what you said up to its close plus its
+   "what can I improve / learn" right after it; everything after that is about the next trade and goes to that trade.
+   tl = when each piece of the recording was said (from the cloud mic). */
+const LESSON_KW = /\bwhat(?:'s| is)?\s+(?:can|could|did|do|would|should)\s+(?:I|we)\s+(?:improve|learn)\b/gi, WHY_NEXT = /\b(?:the\s+)?(?:why|reason)\s+(?:for|of)\s+(?:the|this|my)\s+trade\b/i;
+function voiceSplitTime(sess, tg, said, tl) {
+  if (!tl || !tl.length || !tg || (tg.kind !== 'trade' && tg.kind !== 'pos') || !tg.x) return null;
+  const t0 = tl[0].a, t1 = tl[tl.length - 1].b, day = dayOf(tg.x.openT), during = (ms) => ms && ms >= t0 && ms <= t1 + 5000;
+  const all = [tg.x].concat(sess.trades.concat(sess.positions).filter(z => z !== tg.x && z.id !== tg.x.id && z.openT > tg.x.openT && dayOf(z.openT) === day)).sort((a, b) => a.openT - b.openT);
+  if (all.length < 2) return null;
+  const wpos = []; said.replace(/\S+/g, (m, i) => { wpos.push(i); return m; }); if (!wpos.length) return null;
+  const sumW = tl.reduce((a, p) => a + p.w, 0) || 1, k = wpos.length / sumW;
+  const posOf = (ms) => { let c = 0; for (const p of tl) { if (ms <= p.b) { const f = p.b > p.a ? Math.max(0, Math.min(1, (ms - p.a) / (p.b - p.a))) : 1; c += p.w * f; break; } c += p.w; }
+    return wpos[Math.min(wpos.length - 1, Math.round(c * k))] ?? said.length; };
+  const sentEnd = (from, max) => { const m = /[.!?](?=\s|$)/g; m.lastIndex = from; const x = m.exec(said); return x && x.index < max ? x.index + 1 : max; };
+  const parts = []; let last = 0;
+  for (let i = 1; i < all.length; i++) { const prev = all[i - 1], z = all[i];
+    if (sess.positions.includes(prev) || !during(prev.at)) break;   // the trade before must have closed while you were talking
+    if (!(sess.positions.includes(z) || during(z.openAt) || during(z.at))) break;   // and the next one must have been taken while you were talking
+    const lo = Math.max(last, posOf(prev.at)); let hi = z.openAt && during(z.openAt) ? posOf(z.openAt) : z.at && during(z.at) ? posOf(z.at) : said.length;
+    const w = said.slice(lo, hi).search(WHY_NEXT); if (w > 0) hi = lo + w;
+    if (hi <= lo) break;
+    let cut = -1, m; LESSON_KW.lastIndex = 0; const seg = said.slice(lo, hi); while ((m = LESSON_KW.exec(seg))) cut = lo + m.index + m[0].length;
+    cut = sentEnd(cut >= 0 ? cut : lo, hi); if (cut <= last + 20) break;
+    parts.push({ x: prev, from: last, to: cut }); last = cut; if (i === all.length - 1 || !during(z.at)) { parts.push({ x: z, from: cut, to: said.length }); break; } }
+  if (parts.length && parts[parts.length - 1].to !== said.length) parts.push({ x: all[parts.length], from: last, to: said.length });
+  if (parts.length < 2) return null;
+  return parts.map(p => ({ tg: sess.positions.includes(p.x) ? { kind: 'pos', x: p.x } : { kind: 'trade', x: p.x }, said: said.slice(p.from, p.to).trim() })).filter(o => o.said); }
 /* Puts what you said onto a trade, a no-trade day or your next trade's notes (quiet: a saved recording written down later; returns where it went) */
-function voicePut(sess, tg, tAt, said, quiet) {
-  const sp = voiceSplit(sess, tg, said); if (sp && sp.length > 1) { const w = sp.map((o, i) => voicePut1(sess, o.tg, tAt, o.said, true));
+function voicePut(sess, tg, tAt, said, quiet, tl) {
+  const sp = voiceSplit(sess, tg, said) || voiceSplitTime(sess, tg, said, tl); if (sp && sp.length > 1) { const w = sp.map((o, i) => voicePut1(sess, o.tg, tAt, o.said, true));
     if (!quiet) toast(`You talked about ${sp.length} trades, so your notes were split: each part went to its own trade.`); return w.join(' and '); }
   return voicePut1(sess, tg, tAt, said, quiet); }
 function voicePut1(sess, tg, tAt, said, quiet) {
@@ -4952,7 +4981,9 @@ async function transcribe(blob, model) {
    short lines. Now any run of 5+ words from that list is taken out, and the words run on as normal sentences. */
 const PROMPT_W = new Set(CLOUD_PROMPT.split(/[,:.]/).map(x => x.trim().toLowerCase().replace(/^words used$/, '')).filter(Boolean).concat(['bias', 'dol', '1m', '5m', '15m', '4h', 'buy-side', 'sell-side', 'a plus dol']));
 function stripEcho(t) {   // takes the speech prompt out wherever it shows up, keeps everything else (line breaks too)
-  t = String(t || '').replace(/Trading journal for ICT-style futures trading on MNQ and MES\.?/gi, ' ').replace(/Note headings said aloud:|Words used:/gi, ' ');
+  t = String(t || '').replace(/\bThe context (?:shared|provided|given)[^.!?]*(?:transcri|sentence|audio)[^.!?]*[.!?]?/gi, ' ')   // 2026-12-13: the speech model answering instead of writing down ("I couldn't transcribe the sentence...")
+    .replace(/\bI (?:couldn't|could not|can't|cannot) transcribe[^.!?]*[.!?]?/gi, ' ').replace(/\b(?:but )?I need the actual (?:sentence|audio)[^.!?]*[.!?]?/gi, ' ')
+    .replace(/Trading journal for ICT-style futures trading on MNQ and MES\.?/gi, ' ').replace(/Note headings said aloud:|Words used:/gi, ' ');
   return t.replace(/(?:[^,.!?\n]{1,30},[ \t]*){4,}[^,.!?\n]{1,30}[.]?/g, (m) => { const it = m.replace(/\.$/, '').split(','), inW = (x) => PROMPT_W.has(x.trim().toLowerCase());
     if (it.filter(inW).length < Math.max(5, it.length * 0.8)) return m;
     const a = it.findIndex(inW), b = it.length - 1 - it.slice().reverse().findIndex(inW);   // only the list itself goes: your words either side of it stay
@@ -4967,7 +4998,7 @@ function cleanSaid(t) { return stripEcho(t).replace(/\s*\n+\s*/g, ' ').replace(/
 const REC_P = 'rec~', recBusy = new Set();
 async function recKeys() { try { const db = await idb(); return await new Promise(res => { const rq = db.transaction('shots').objectStore('shots').getAllKeys(IDBKeyRange.bound(REC_P, REC_P + '\uffff')); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]); }); } catch (e) { return []; } }
 async function recSave(L, done, extra) { const P = recPieces(L); if (!P.length) return; const segs = []; for (const b of P) segs.push(await b.arrayBuffer());
-  const R = Object.assign({ id: L.id, at: L.t0, upd: Date.now(), dest: L.dest || null, type: L.type, buf: segs[segs.length - 1], segs, done: !!done, tries: 0 }, extra || {});
+  const R = Object.assign({ id: L.id, at: L.t0, upd: Date.now(), dest: L.dest || null, pt: L.pt || null, endAt: L.endAt || null, type: L.type, buf: segs[segs.length - 1], segs, done: !!done, tries: 0 }, extra || {});
   await shotPut(REC_P + L.id, R); }
 /* 2026-12-01: a long recording is sent to the speech service in pieces of about a minute and a half. One 12-minute recording on
    10 Mar 2026 came back with only its first part written down (the speech model stops early on long audio), so everything said
@@ -4996,6 +5027,7 @@ async function transcribeAll(blobs, L) { const out = new Array(blobs.length), in
     if (v && v.voiced >= 5 && nw(out[k]) < v.voiced * 1.2) { try { const again = await transcribe(blobs[k], 'whisper-1'); info[k] += ' redo ' + nw(out[k]) + '>' + nw(again);
       if (nw(again) > nw(out[k]) * 1.15) out[k] = again; } catch (e) { info[k] += ' redo failed'; } } } }));
   if (L) micLog(L, 'words per piece ' + out.map(nw).join(' ') + ' · talking ' + info.join(' '));
+  if (L && L.pt) L.tl = out.map((x, k) => ({ a: L.pt[k] || L.t0, b: L.pt[k + 1] || L.endAt || Date.now(), w: nw(stripEcho(x)) }));   // when each piece was said, so a recording can be split by when your trades happened
   return out.map(x => x.trim()).filter(Boolean).join(' '); }
 function micLog(L, ev) { try { const g = SET().micLog = SET().micLog || []; g.push({ rec: L.id, at: Date.now(), s: Math.round((Date.now() - L.t0) / 1000), ev }); if (g.length > 120) g.splice(0, g.length - 120); } catch (e) {} }
 function cloudListen(onText, onFatal) {
@@ -5013,7 +5045,7 @@ function cloudListen(onText, onFatal) {
      recording that had started was logged, so "I pressed it and nothing went" left no trace) */
   micLog(L, 'tap'); const slow = setTimeout(() => { if (L.on && !stream) { micLog(L, 'mic not starting after 5 s'); onText && onText('', 'The microphone hasn\'t started yet. If this stays, tap Done and tap the mic again.'); } }, 5000);
   L.ready = navigator.mediaDevices.getUserMedia({ audio: true }).then(st => { clearTimeout(slow); stream = st; if (!L.on) return tracksOff();
-    watch(st); startMr(); segAt = Date.now(); micLog(L, 'start'); show(); tick = setInterval(() => { show(); if (L.on && Date.now() - segAt >= REC_SEG_MS) rotate(); check(); }, 1000);
+    watch(st); startMr(); segAt = Date.now(); L.pt = [segAt]; micLog(L, 'start'); show(); tick = setInterval(() => { show(); if (L.on && Date.now() - segAt >= REC_SEG_MS) rotate(); check(); }, 1000);
   }).catch((e) => { clearTimeout(slow); micLog(L, 'mic failed to open ' + ((e && e.name) || '')); L.on = false; tracksOff(); recBusy.delete(L.id); onFatal && onFatal(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'nomic'); });
   let segAt = 0;
   const startMr = () => { const m = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), into = L.chunks = [];
@@ -5029,18 +5061,18 @@ function cloudListen(onText, onFatal) {
   const check = () => { if (!L.on || healing || document.visibilityState === 'hidden') return; const why = bad(); if (!why) { badSince = 0; return; }
     if (!badSince) badSince = Date.now(); if (Date.now() - badSince < 2000 || Date.now() - healAt < 4000 || heals >= 6) return; heals++; heal(why); };
   const heal = async (why) => { healing = true; healAt = Date.now(); micLog(L, 'reopening mic: ' + why);
-    try { if (mr && mr.state !== 'inactive') rotate(true); else if (L.chunks.length) { L.segs.push(L.chunks); L.chunks = []; }
+    try { if (mr && mr.state !== 'inactive') rotate(true); else if (L.chunks.length) { L.segs.push(L.chunks); L.chunks = []; (L.pt = L.pt || []).push(Date.now()); }
       try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {}
       const st = await navigator.mediaDevices.getUserMedia({ audio: true }); if (!L.on) { st.getTracks().forEach(t => t.stop()); return; }
       stream = st; watch(st); startMr(); segAt = Date.now(); badSince = 0; micLog(L, 'mic reopened'); if (heals === 1) toast('The iPad cut the microphone off, so I turned it back on. Keep talking.');
     } catch (e) { micLog(L, 'reopen failed ' + ((e && e.name) || '')); }
     finally { healing = false; } };
   // the piece so far becomes a finished recording (its last bit of sound still lands in it), and a new piece starts straight away
-  const rotate = (noNew) => { if (!mr || mr.state === 'inactive') return; const old = mr; segAt = Date.now(); L.segs.push(L.chunks); micLog(L, 'piece ' + L.segs.length + ' ' + Math.round(L.chunks.reduce((a, c) => a + c.size, 0) / 1024) + ' KB');
+  const rotate = (noNew) => { if (!mr || mr.state === 'inactive') return; const old = mr; segAt = Date.now(); if (L.chunks.length) (L.pt = L.pt || []).push(segAt); L.segs.push(L.chunks); micLog(L, 'piece ' + L.segs.length + ' ' + Math.round(L.chunks.reduce((a, c) => a + c.size, 0) / 1024) + ' KB');
     const p = new Promise(res => { old.onstop = () => res(); }); L.rot = Promise.all([L.rot, p]); try { old.stop(); } catch (e) {}
     if (noNew) { L.chunks = []; return; } try { startMr(); } catch (e) { micLog(L, 'new piece failed ' + ((e && e.name) || '')); } };
   const stopMr = () => new Promise(res => { if (!mr || mr.state === 'inactive') return res(); mr.onstop = () => res(); try { mr.stop(); } catch (e) { res(); } });
-  L.finish = async () => { L.on = false; try { await Promise.race([L.ready, new Promise(r => setTimeout(r, 3000))]); } catch (e) {} if (!stream) micLog(L, 'done before the mic started'); await stopMr(); try { await L.rot; } catch (e) {} tracksOff(); micLog(L, 'done ' + recPieces(L).map(b => Math.round(b.size / 1024) + 'KB').join(' '));
+  L.finish = async () => { L.on = false; L.endAt = Date.now(); try { await Promise.race([L.ready, new Promise(r => setTimeout(r, 3000))]); } catch (e) {} if (!stream) micLog(L, 'done before the mic started'); await stopMr(); try { await L.rot; } catch (e) {} tracksOff(); micLog(L, 'done ' + recPieces(L).map(b => Math.round(b.size / 1024) + 'KB').join(' '));
     if (!recPieces(L).length) { recBusy.delete(L.id); shotDel(REC_P + L.id); return ''; }
     try { await recSave(L, true); } catch (e) {}   // saved with where it goes BEFORE it is sent
     try { const t = fixTerms(await transcribeAll(recPieces(L), L)); save(); await shotDel(REC_P + L.id); recBusy.delete(L.id); return t; }
@@ -5053,7 +5085,7 @@ function cloudListen(onText, onFatal) {
 }
 /* Saved recordings: where each one goes, when it's finally written down */
 const tradeName = (x) => `${x.side > 0 ? 'long' : 'short'} ${x.sym}`;
-function recApply(d, said) {
+function recApply(d, said, tl) {
   if (!d || !store) return '';
   if (d.k === 'live') { if (ltDraft && ltDraft.id === d.id && !$('#ltedit').hidden) { ltApply(said); return 'the live trade you have open'; }
     const t = LIVE().trades.find(z => z.id === d.id); if (!t) return '';
@@ -5069,7 +5101,7 @@ function recApply(d, said) {
       if (tr) tg = { kind: 'trade', x: tr };
       else if (se === S() && dayOf(se.cursorT) === day && !se.positions.length) tg = { kind: 'next' };   // still that day: it waits for your next trade
       else { const L2 = se.noTrade = se.noTrade || []; let nt = L2.find(x => x.day === day); if (!nt) { nt = { id: 'N' + uid(), day, t: d.tAt, m: 0, notes: '', said: '' }; L2.push(nt); L2.sort((a, b) => a.day < b.day ? -1 : 1); } tg = { kind: 'nt', x: nt }; } }
-    return voicePut(se, tg, d.tAt, said, true); }
+    return voicePut(se, tg, d.tAt, said, true, tl); }
   return '';
 }
 let recT = 0, recRun = false;
@@ -5081,9 +5113,9 @@ async function recRetry() {
       if (!R.done && Date.now() - (R.upd || R.at) < 120000) { left++; continue; }   // still being recorded
       if (failed || !R.dest) { left++; continue; }
       recBusy.add(id);
-      try { const said = fixTerms(await transcribeAll(recBlobs(R), { id: id, t0: R.at })).trim();
+      try { const RL = { id: id, t0: R.at, pt: R.pt, endAt: R.endAt || R.upd }, said = fixTerms(await transcribeAll(recBlobs(R), RL)).trim();
         if (!said) { await shotDel(k); continue; }
-        const where = recApply(R.dest, said);
+        const where = recApply(R.dest, said, RL.tl);
         if (!where) { R.why = 'the trade it belongs to isn\'t there yet'; R.text = said; await shotPut(k, R); left++; continue; }
         (store.settings.recDone = store.settings.recDone || []).push({ at: R.at, done: Date.now(), dest: R.dest, n: said.length }); save(); await shotDel(k);
         toast(`Your recording from ${new Date(R.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} has been written down and added to ${where}.`);
