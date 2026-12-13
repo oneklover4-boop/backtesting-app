@@ -2645,6 +2645,7 @@ function shotTick() { if (shotBusy || !SHOTQ.length || view !== 'chart') return;
 function shotLog(t, what) { try { const L = SET().shotLog = SET().shotLog || []; L.push({ id: t && t.id, at: Date.now(), what }); if (L.length > 30) L.splice(0, L.length - 30); save(); } catch (e) {} }
 function shotPending() { if (!store || SET().tradeShots === false) return; for (const se of store.sessions) if (se === S()) for (const t of se.trades) if (t.needShot && !SHOTQ.includes(t)) SHOTQ.push(t); }
 async function takeTradeShot(t) {
+  if (t.userPic) { delete t.needShot; return; }   // 2026-12-13: a picture you sent Claude for this trade is never drawn over
   let P = visiblePanes().find(x => x.sym === t.sym), back = null;
   // 2026-11-29: the chart showing another symbol (e.g. MES while the trade is MNQ) used to skip the picture for good. Now the chart
   // switches to the trade's symbol just for the picture and straight back.
@@ -4621,7 +4622,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-13-124';
+const BUILD = '2026-12-13-125';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5198,7 +5199,7 @@ async function jfixCheck() {
   const k = jkGet(); if (!k || !store || location.protocol === 'file:') return;
   const d = await jkDerive(k).catch(() => null);
   // <id>-2.bin: fixes only this build understands (e.g. adding a whole live trade), so an older copy of the app can't use one up
-  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin']) await jfixFile(k, f);   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
+  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin', d.id + '-14.bin']) await jfixFile(k, f);   // -14.bin: build -125 (swap a backtest trade's picture for one you sent Claude)   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
   fadedLine(); learnLine();
 }
 async function jfixFile(k, file) {
@@ -5220,6 +5221,10 @@ async function jfixFile(k, file) {
         const t = LIVE().trades.find(z => z.id === o.id), pics = (o.pics || []).filter(Boolean); if (!t || !pics.length) { skip.push('livepics ' + o.id); continue; }
         const oldN = t.shot ? t.shots || 1 : 0; for (let i = 0; i < pics.length; i++) await shotPut(ltKey(t.id, i), pics[i]);
         for (let i = pics.length; i < oldN; i++) await shotDel(ltKey(t.id, i)); t.shots = pics.length; t.shot = 1; ok++; continue; }
+      if (o.kind === 'tradepic') {   // 2026-12-13: swap a backtest trade's own picture for the one you sent Claude (only if it is still the same trade); it is never redrawn over
+        const se = store.sessions.find(z => z.id === o.sess), t = se && se.trades.find(z => z.id === o.id);
+        if (!t || t.openT !== o.openT || !o.pic) { skip.push('tradepic ' + o.id); continue; }
+        await shotPut(t.id, o.pic); t.shot = 1; t.userPic = 1; delete t.needShot; const qi = SHOTQ.indexOf(t); if (qi >= 0) SHOTQ.splice(qi, 1); ok++; continue; }
       if (o.kind === 'dropsnaps') {   // 2026-11-25: remove chart screenshots you asked Claude to delete (only if there are still exactly that many, so newer ones are never lost)
         const se = store.sessions.find(z => z.id === o.sess); let x = null;
         if (se) { if (se.ideaSnapId === o.snapId) x = { get snaps() { return se.ideaSnaps; }, set snaps(v) { se.ideaSnaps = v; if (!v) se.ideaSnapId = null; } };
