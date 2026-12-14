@@ -578,7 +578,13 @@ textarea.io { width: 100%; min-height: 140px; background: var(--bg); border: 1px
 table.grid tr.hl td { background: rgba(47,124,246,.1); }
 .mc-form { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; margin-bottom: 14px; }
 .mc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
-.mc-form input { width: 130px; }
+.mc-form input, .mc-form select { width: 130px; }
+.mc-form select { width: auto; min-width: 130px; }
+.mc-form .ctl { min-height: 36px; }
+.mc-sub { flex-basis: 100%; font-size: 12px; color: var(--fg); margin-top: 6px; }
+.mc-btns { flex-basis: 100%; display: flex; gap: 10px; flex-wrap: wrap; }
+.mc-btns .btn { min-height: 40px; padding-left: 18px; padding-right: 18px; }
+#mc-tbl { margin-top: 12px; }
 .mcsvg { width: 100%; height: 240px; display: block; margin-top: 14px; background: var(--bg); border-radius: 8px; }
 #an-sim input[type=range] { accent-color: var(--accent); }
 #favbar { padding: 2px; gap: 0; border-radius: 9px; box-shadow: 0 6px 16px rgba(0,0,0,.35); }
@@ -871,17 +877,28 @@ body.notpl .jt-help { display: none; }
           <div class="card"><div class="headrow" style="margin-bottom:10px"><h3 style="margin:0">Risk to reward simulator</h3><div class="right"><label class="mut" for="rr-k">Your pick</label><input type="number" class="ctl" id="rr-k" min="0.1" step="any" value="2.5" inputmode="decimal" style="width:80px"><span class="mut">R</span><label class="mut" style="margin-left:6px"><input type="checkbox" id="rr-sl"> with my stop pick</label></div></div>
             <p class="hint" style="margin:0 0 10px">Replays the real price after each of your entries with a fixed target (1R = your stop), as if you left the stop and target alone, until one is hit. Tick "with my stop pick" to use the stop from the simulator above too.</p><div class="tbl-wrap" id="sim-rr"></div></div>
           <div class="card"><h3>Monte Carlo</h3>
-            <p class="hint" style="margin:0 0 10px">Plays out thousands of random futures using your win rate and average win and loss. Filled in from your trades; change any number and press Run.</p>
-            <form class="mc-form" id="mc-form">
-              <label>Simulations<input class="ctl" type="number" id="mc-n" min="1" max="2000" value="200"></label>
-              <label>Trades per simulation<input class="ctl" type="number" id="mc-t" min="1" max="2000" value="100"></label>
-              <label>Starting balance ($)<input class="ctl" type="number" id="mc-bal" min="0" step="100"></label>
-              <label>Win rate (%)<input class="ctl" type="number" id="mc-win" min="0" max="100" step="0.1"></label>
-              <label>Average win ($)<input class="ctl" type="number" id="mc-gain" min="0" step="1"></label>
-              <label>Average loss ($)<input class="ctl" type="number" id="mc-loss" min="0" step="1"></label>
-              <button class="btn primary" type="submit">Run</button>
+            <p class="hint" style="margin:0 0 10px">Plays out thousands of random futures from your trades. Filled in from the trades that match your filters (use the filters at the top for side, asset, day, time or a tag like A+ or iFVG); change any number and press Run.</p>
+            <form class="mc-form" id="mc-form" novalidate>
+              <label>How to simulate<select class="ctl" id="mc-mode"><option value="boot">Shuffle my real trades</option><option value="rate">Win rate and averages</option></select></label>
+              <label>Simulations<input class="ctl" type="number" id="mc-n" min="1" max="10000" step="any" inputmode="numeric" value="1000"></label>
+              <label>Trades per simulation<input class="ctl" type="number" id="mc-t" min="1" max="2000" step="any" inputmode="numeric" value="100"></label>
+              <label>Starting balance ($)<input class="ctl" type="number" id="mc-bal" min="0" step="any" inputmode="decimal"></label>
+              <label>Size each trade<select class="ctl" id="mc-size"><option value="same">Same $ as my trades</option><option value="usd">Fixed risk in $</option><option value="pct">Risk % of balance (compounding)</option></select></label>
+              <label id="mc-risk-l" hidden><span id="mc-risk-k">Risk per trade ($)</span><input class="ctl" type="number" id="mc-risk" min="0" step="any" inputmode="decimal"></label>
+              <label class="mc-rate">Win rate (%)<input class="ctl" type="number" id="mc-win" min="0" max="100" step="any" inputmode="decimal"></label>
+              <label class="mc-rate">Break-even rate (%)<input class="ctl" type="number" id="mc-be" min="0" max="100" step="any" inputmode="decimal"></label>
+              <label class="mc-rate">Average win ($)<input class="ctl" type="number" id="mc-gain" min="0" step="any" inputmode="decimal"></label>
+              <label class="mc-rate">Average loss ($)<input class="ctl" type="number" id="mc-loss" min="0" step="any" inputmode="decimal"></label>
+              <div class="mc-sub">Prop firm rules <span class="mut">(optional, leave blank to skip)</span></div>
+              <label>Profit target ($)<input class="ctl" type="number" id="mc-tgt" min="0" step="any" inputmode="decimal" placeholder="none"></label>
+              <label>Max drawdown ($)<input class="ctl" type="number" id="mc-mdd" min="0" step="any" inputmode="decimal" placeholder="none"></label>
+              <label>Drawdown type<select class="ctl" id="mc-ddt"><option value="trail">Trailing (stops at start)</option><option value="eod">Trailing end of day</option><option value="static">Fixed from start</option></select></label>
+              <label>Daily loss limit ($)<input class="ctl" type="number" id="mc-dll" min="0" step="any" inputmode="decimal" placeholder="none"></label>
+              <label>When daily limit is hit<select class="ctl" id="mc-dlx"><option value="day">Stop for the day</option><option value="fail">Account fails</option></select></label>
+              <label>Trades per day<input class="ctl" type="number" id="mc-tpd" min="1" step="any" inputmode="decimal"></label>
+              <div class="mc-btns"><button class="btn primary" type="submit">Run</button><button class="btn" type="button" id="mc-refill">Fill in from my trades</button></div>
             </form>
-            <div id="mc-out"></div><div id="mc-chart"></div>
+            <div id="mc-out"></div><div id="mc-chart"></div><div class="tbl-wrap" id="mc-tbl"></div>
           </div>
         </div>
       </div>
@@ -3545,29 +3562,121 @@ function renderSim(trades) {
     const kk = Math.abs(+$('#rr-k').value) || 2;
     $('#sim-rr').innerHTML = head + row('Your actual trades', base) + [1, 1.5, 2, 3, 4].map(k => row(`Target at ${k}R`, rrSim(k))).join('') + row(`Your pick: ${+kk.toFixed(2)}R${useSl ? ' · stop ' + (slU === 'pts' ? +raw.toFixed(2) + ' points' : +raw.toFixed(1) + '%') : ''}`, rrSim(kk), true) + '</tbody></table>';
   }
-  // prefill Monte Carlo from the filtered trades the first time
+  // fill in Monte Carlo from the filtered trades the first time (and again when the filters change), then run it
+  mcTrades = trades;
   const mc = $('#mc-form');
-  if (!mc.dataset.filled) { const st = stats(trades, 0); mc.dataset.filled = '1';
-    $('#mc-bal').value = Math.round(anSessions().reduce((a, s) => a + s.balance0, 0) / Math.max(1, anSessions().length)) || 25000;
-    $('#mc-win').value = st.n ? +(st.winRate * 100).toFixed(1) : 50; $('#mc-gain').value = st.wins ? Math.round(st.avgWin) : 200; $('#mc-loss').value = st.losses ? Math.round(st.avgLoss) : 100; }
+  if (!mc.dataset.filled) { mc.dataset.filled = '1'; mcFill(); runMC(); }
+}
+let mcTrades = [];
+/* each trade's result in R (1R = the $ it risked); trades with no stop use the average loss as 1R */
+function mcR(trades) {
+  const th = beTh(), L = trades.filter(t => t.pnl < -th), avgL = L.length ? -L.reduce((a, t) => a + t.pnl, 0) / L.length : 0;
+  return trades.map(t => t.riskUsd > 0 ? t.pnl / t.riskUsd : t.r != null && isFinite(t.r) ? t.r : avgL ? t.pnl / avgL : 0);
+}
+function mcFill() {
+  const trades = mcTrades, st = stats(trades, 0), ss = anSessions();
+  $('#mc-bal').value = Math.round(ss.reduce((a, s) => a + s.balance0, 0) / Math.max(1, ss.length)) || 25000;
+  $('#mc-win').value = st.n ? +(st.wins / st.n * 100).toFixed(1) : 50;
+  $('#mc-be').value = st.n ? +(st.be / st.n * 100).toFixed(1) : 0;
+  $('#mc-gain').value = st.wins ? Math.round(st.avgWin) : 200; $('#mc-loss').value = st.losses ? Math.round(st.avgLoss) : 100;
+  mcRiskDefault();
+  const days = new Set(trades.map(t => dayOf(t.openT))).size;
+  $('#mc-tpd').value = days ? +(trades.length / days).toFixed(1) : 1;
+  if (!trades.length) $('#mc-mode').value = 'rate';
+  mcShow();
+}
+function mcRiskDefault() {
+  const rk = mcTrades.filter(t => t.riskUsd > 0).map(t => t.riskUsd);
+  if (!$('#mc-risk').value) $('#mc-risk').value = $('#mc-size').value === 'pct' ? 1 : rk.length ? Math.round(rk.reduce((a, b) => a + b, 0) / rk.length) : 250;
+}
+function mcShow() {
+  const rate = $('#mc-mode').value === 'rate', sz = $('#mc-size').value;
+  for (const el of $$('#mc-form .mc-rate')) el.hidden = !rate;
+  $('#mc-risk-l').hidden = sz === 'same'; $('#mc-risk-k').textContent = sz === 'pct' ? 'Risk per trade (% of balance)' : 'Risk per trade ($)';
+}
+const mcPct = (sorted, q) => { if (!sorted.length) return 0; const i = (sorted.length - 1) * q, a = Math.floor(i), b = Math.ceil(i); return sorted[a] + (sorted[b] - sorted[a]) * (i - a); };
+/* the simulation itself (no page access, so it can be checked on its own). o: {N, M, bal, mode:'boot'|'rate', pool:[{p,r}], win, be, gain, loss, size:'same'|'usd'|'pct', risk, tgt, mdd, ddt:'trail'|'eod'|'static', dll, dlx:'day'|'fail', tpd, K} */
+function mcSim(o, rnd = Math.random) {
+  const { N, M, bal, pool } = o, K = Math.min(M, o.K || 200), cols = Array.from({ length: K + 1 }, (_, j) => Math.round(j * M / K));
+  const grid = new Float64Array(N * (K + 1)), ends = new Float64Array(N), mdds = new Float64Array(N), mddp = new Float64Array(N), lstreak = new Float64Array(N), pfs = [], passN = [], paths = [];
+  let pass = 0, fail = 0, ruin = 0, prof = 0, mcw = 0, mcl = 0, tw = 0, tl = 0, tb = 0, dayStops = 0;
+  const avgLossUsd = o.loss || 1, rWin = o.loss ? o.gain / o.loss : 0, th = o.th || 0;
+  const tpd = Math.max(1, o.tpd || 1);
+  for (let s = 0; s < N; s++) {
+    let b = bal, peak = bal, floor = o.mdd ? bal - o.mdd : -Infinity, dayStart = bal, dayN = 0, dayIdx = 0, dayHalt = false, cw = 0, cl = 0, w = 0, l = 0, gp = 0, gl = 0, mdd = 0, mp = 0, done = 0, eodPeak = bal;
+    const path = s < 60 ? [b] : null; let col = 1; grid[s * (K + 1)] = b;
+    for (let i = 1; i <= M; i++) {
+      // a new trading day every tpd trades (fractional: e.g. 1.5 = 3 trades every 2 days)
+      const d = Math.floor((i - 1) / tpd);
+      if (d !== dayIdx) { dayIdx = d; dayStart = b; dayHalt = false;
+        if (o.ddt === 'eod' && o.mdd) { if (b > eodPeak) eodPeak = b; floor = Math.min(bal, eodPeak - o.mdd); } }
+      if (!done && !dayHalt) {
+        // pick the outcome: $ as traded, or R times the risk
+        let usd, rr;
+        if (o.mode === 'boot') { const x = pool[(rnd() * pool.length) | 0]; usd = x.p; rr = x.r; }
+        else { const u = rnd(); if (u < o.win) { usd = o.gain; rr = rWin; } else if (u < o.win + o.be) { usd = 0; rr = 0; } else { usd = -o.loss; rr = -1; } }
+        const risk = o.size === 'usd' ? o.risk : o.size === 'pct' ? Math.max(0, b) * o.risk / 100 : 0;
+        const p = o.size === 'same' ? usd : rr * risk;
+        b += p;
+        if (p > th) { w++; gp += p; cw++; cl = 0; } else if (p < -th) { l++; gl -= p; cl++; cw = 0; } else { tb++; }
+        if (cw > mcw) mcw = cw; if (cl > mcl) mcl = cl; if (cl > lstreak[s]) lstreak[s] = cl;
+        if (b > peak) peak = b; const dd = peak - b; if (dd > mdd) { mdd = dd; mp = peak > 0 ? dd / peak : 0; }
+        if (o.mdd && o.ddt === 'trail') floor = Math.min(bal, peak - o.mdd);
+        if (b <= 0) { done = 2; ruin++; }
+        else if (o.mdd && b <= floor) done = 2;
+        else if (o.dll && dayStart - b >= o.dll) { if (o.dlx === 'fail') done = 2; else { dayHalt = true; dayStops++; } }
+        if (!done && o.tgt && b - bal >= o.tgt) { done = 1; passN.push(i); }
+      }
+      if (path) path.push(b);
+      while (col <= K && cols[col] === i) { grid[s * (K + 1) + col] = b; col++; }
+    }
+    if (done === 1) pass++; else if (done === 2) fail++;
+    if (b > bal) prof++;
+    ends[s] = b; mdds[s] = mdd; mddp[s] = mp; tw += w; tl += l; if (gl) pfs.push(gp / gl); if (path) paths.push(path);
+  }
+  const band = { p5: [], p25: [], p50: [], p75: [], p95: [] }, colv = new Float64Array(N);
+  for (let j = 0; j <= K; j++) { for (let s = 0; s < N; s++) colv[s] = grid[s * (K + 1) + j]; colv.sort();
+    band.p5.push(mcPct(colv, .05)); band.p25.push(mcPct(colv, .25)); band.p50.push(mcPct(colv, .5)); band.p75.push(mcPct(colv, .75)); band.p95.push(mcPct(colv, .95)); }
+  const se = Float64Array.from(ends).sort(), sd = Float64Array.from(mdds).sort(), sdp = Float64Array.from(mddp).sort(), sl = Float64Array.from(lstreak).sort();
+  pfs.sort((a, b) => a - b); passN.sort((a, b) => a - b);
+  let sum = 0; for (const v of ends) sum += v;
+  return { N, M, K, cols, bal, ends: se, avg: sum / N, mdd: sd, mddp: sdp, lstreak: sl, pf: pfs.length ? mcPct(pfs, .5) : null, pass, fail, ruin, prof, mcw, mcl, tw, tl, tb, passN, dayStops, band, paths };
 }
 function runMC() {
-  const N = Math.min(2000, Math.max(1, +$('#mc-n').value || 100)), M = Math.min(2000, Math.max(1, +$('#mc-t').value || 100)), bal = +$('#mc-bal').value || 0,
-    g = Math.abs(+$('#mc-gain').value || 0), l = Math.abs(+$('#mc-loss').value || 0), p = Math.min(100, Math.max(0, +$('#mc-win').value || 0)) / 100;
-  const ends = [], paths = []; let pfs = 0, mcw = 0, mcl = 0, tw = 0, tl = 0, ruin = 0;
-  for (let s = 0; s < N; s++) {
-    let b = bal, cw = 0, cl = 0, w = 0, ls = 0; const path = s < 60 ? [b] : null;
-    for (let i = 0; i < M; i++) { if (Math.random() < p) { b += g; w++; cw++; cl = 0; } else { b -= l; ls++; cl++; cw = 0; } mcw = Math.max(mcw, cw); mcl = Math.max(mcl, cl); if (path) path.push(b); }
-    if (b <= 0) ruin++; ends.push(b); tw += w; tl += ls; pfs += ls ? (w * g) / (ls * l) : (w ? 0 : 0); if (path) paths.push(path);
-  }
-  const avg = ends.reduce((a, b) => a + b, 0) / N, mn = Math.min(...ends), mx = Math.max(...ends);
-  $('#mc-out').innerHTML = '<div class="grid4">' + stat('Average ending balance', fmtUsd(avg, false), (avg >= bal ? '+' : '') + fmtUsd(avg - bal) + ' on average', cls(avg - bal))
-    + stat('Best run', fmtUsd(mx, false), 'highest ending balance', 'pos') + stat('Worst run', fmtUsd(mn, false), ruin ? ruin + ' of ' + N + ' runs went to zero' : 'lowest ending balance', mn < bal ? 'neg' : '')
-    + stat('Average profit factor', (pfs / N).toFixed(2), 'across all runs') + stat('Most wins in a row', mcw, 'in any run') + stat('Most losses in a row', mcl, 'in any run')
-    + stat('Total wins', tw.toLocaleString(), (tw / (tw + tl) * 100).toFixed(1) + '% of all trades') + stat('Total losses', tl.toLocaleString(), 'across all runs') + '</div>';
-  const W = 900, H = 240, lo = Math.min(mn, ...paths.flat()), hi = Math.max(mx, ...paths.flat()), sx = (i) => i / M * W, sy = (v) => H - (v - lo) / ((hi - lo) || 1) * (H - 10) - 5;
-  const avgPath = Array.from({ length: M + 1 }, (_, i) => bal + i * (p * g - (1 - p) * l));
-  $('#mc-chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="mcsvg" role="img" aria-label="Monte Carlo balance paths">${lo < bal && hi > bal ? `<line x1="0" x2="${W}" y1="${sy(bal)}" y2="${sy(bal)}" stroke="var(--muted)" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke"/>` : ''}${paths.map(pt => `<polyline fill="none" stroke="${pt[pt.length - 1] >= bal ? 'rgba(38,176,122,.35)' : 'rgba(226,85,79,.35)'}" stroke-width="1" vector-effect="non-scaling-stroke" points="${pt.map((v, i) => sx(i).toFixed(1) + ',' + sy(v).toFixed(1)).join(' ')}"/>`).join('')}<polyline fill="none" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke" points="${avgPath.map((v, i) => sx(i).toFixed(1) + ',' + sy(v).toFixed(1)).join(' ')}"/></svg><p class="hint">Each thin line is one simulated run (up to 60 shown). The white line is the expected path.</p>`;
+  mcShow();
+  const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) ? v : d; };
+  const mode = $('#mc-mode').value, trades = mcTrades, R = mcR(trades), pool = trades.map((t, i) => ({ p: t.pnl, r: R[i] }));
+  const o = { N: Math.round(Math.min(10000, Math.max(1, num('#mc-n', 1000)))), M: Math.round(Math.min(2000, Math.max(1, num('#mc-t', 100)))), bal: Math.max(0, num('#mc-bal', 25000)),
+    mode: mode === 'boot' && pool.length ? 'boot' : 'rate', pool, win: Math.min(100, Math.max(0, num('#mc-win', 50))) / 100, be: Math.min(100, Math.max(0, num('#mc-be', 0))) / 100,
+    gain: Math.abs(num('#mc-gain', 0)), loss: Math.abs(num('#mc-loss', 0)), size: $('#mc-size').value, risk: Math.abs(num('#mc-risk', 0)),
+    tgt: Math.abs(num('#mc-tgt', 0)), mdd: Math.abs(num('#mc-mdd', 0)), ddt: $('#mc-ddt').value, dll: Math.abs(num('#mc-dll', 0)), dlx: $('#mc-dlx').value, tpd: Math.max(1, num('#mc-tpd', 1)), th: beTh() };
+  if (o.mode === 'rate' && o.win + o.be > 1) o.be = 1 - o.win;
+  if (mode === 'boot' && !pool.length) $('#mc-mode').value = 'rate';
+  const r = mcSim(o), bal = o.bal, N = r.N, pc = (n) => { const v = n / N * 100; return (n && n < N && (v < 1 || v > 99 || v % 1) ? +v.toFixed(1) : Math.round(v)) + '%'; };
+  const med = mcPct(r.ends, .5), prop = o.tgt || o.mdd || o.dll;
+  $('#mc-out').innerHTML = '<div class="grid4">'
+    + stat('Typical ending balance', fmtUsd(med, false), `middle run · average ${fmtUsd(r.avg, false)} (${fmtUsd(r.avg - bal)})`, cls(med - bal))
+    + stat('Chance of ending in profit', pc(r.prof), `${r.prof.toLocaleString()} of ${N.toLocaleString()} runs`, r.prof >= N / 2 ? 'pos' : 'neg')
+    + stat('Bad luck (1 in 20)', fmtUsd(mcPct(r.ends, .05), false), `good luck (1 in 20): ${fmtUsd(mcPct(r.ends, .95), false)}`, mcPct(r.ends, .05) < bal ? 'neg' : 'pos')
+    + (prop ? stat('Passed (hit the target)', o.tgt ? pc(r.pass) : '–', o.tgt ? (r.pass ? 'usually by trade ' + Math.round(mcPct(r.passN, .5)) : 'no run hit it') : 'set a profit target', o.tgt ? (r.pass >= N / 2 ? 'pos' : '') : '')
+      + stat('Failed (broke a rule)', pc(r.fail), r.fail ? `${N - r.pass - r.fail} still going after ${o.M} trades` : 'no run broke a rule', r.fail ? 'neg' : '')
+      : stat('Chance of going broke', pc(r.ruin), r.ruin ? r.ruin + ' runs hit $0' : 'no run hit $0', r.ruin ? 'neg' : ''))
+    + stat('Typical max drawdown', '-' + fmtUsd(mcPct(r.mdd, .5), false), `${(mcPct(r.mddp, .5) * 100).toFixed(1)}% · worst 1 in 20: -${fmtUsd(mcPct(r.mdd, .95), false)}`, 'neg')
+    + stat('Losses in a row', Math.round(mcPct(r.lstreak, .5)), `typical longest streak · 1 in 20 runs: ${Math.round(mcPct(r.lstreak, .95))}+ · worst ${r.mcl}`)
+    + stat('Profit factor', r.pf == null ? '∞' : r.pf.toFixed(2), 'middle run') + stat('Most wins in a row', r.mcw, 'in any run')
+    + (o.dll && o.dlx === 'day' ? stat('Days stopped early', r.dayStops.toLocaleString(), 'daily loss limit hit, across all runs') : '') + '</div>';
+  // chart: shaded band = middle 90% and 50% of runs, white line = middle run, thin lines = single runs
+  const W = 900, H = 240, B = r.band; let lo = Infinity, hi = -Infinity;
+  for (const k of ['p5', 'p95']) for (const v of B[k]) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  for (const pt of r.paths) for (const v of pt) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const lines = [bal]; if (o.tgt) lines.push(bal + o.tgt); if (o.mdd && o.ddt === 'static') lines.push(bal - o.mdd);
+  for (const v of lines) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const sx = (i) => i / o.M * W, sy = (v) => H - (v - lo) / ((hi - lo) || 1) * (H - 10) - 5, P = (arr, xs) => arr.map((v, j) => sx(xs ? xs[j] : j).toFixed(1) + ',' + sy(v).toFixed(1)).join(' ');
+  const area = (a, b, f) => `<polygon fill="${f}" stroke="none" points="${P(a, r.cols)} ${P([...b].reverse(), [...r.cols].reverse())}"/>`;
+  const hl = (v, c) => `<line x1="0" x2="${W}" y1="${sy(v)}" y2="${sy(v)}" stroke="${c}" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+  $('#mc-chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="mcsvg" role="img" aria-label="Monte Carlo balance paths">${area(B.p5, B.p95, 'rgba(47,124,246,.12)')}${area(B.p25, B.p75, 'rgba(47,124,246,.20)')}${hl(bal, 'var(--muted)')}${o.tgt ? hl(bal + o.tgt, 'var(--long)') : ''}${o.mdd && o.ddt === 'static' ? hl(bal - o.mdd, 'var(--short)') : ''}${r.paths.map(pt => `<polyline fill="none" stroke="${pt[pt.length - 1] >= bal ? 'rgba(38,176,122,.30)' : 'rgba(226,85,79,.30)'}" stroke-width="1" vector-effect="non-scaling-stroke" points="${P(pt)}"/>`).join('')}<polyline fill="none" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke" points="${P(B.p50, r.cols)}"/></svg><p class="hint">Each thin line is one simulated run (up to 60 shown). The white line is the middle run, the dark blue band holds half of all runs and the light band 9 in 10.${o.tgt ? ' Green dashed line = profit target.' : ''}${o.mdd && o.ddt === 'static' ? ' Red dashed line = max drawdown.' : ''} ${o.mode === 'boot' ? `Shuffles your ${o.pool.length} real trade results (wins, losses and break-evens), picked at random with repeats.` : ''}${o.size !== 'same' ? ' Each result is scaled by the R it made (profit ÷ the $ it risked).' : ''}</p>`;
+  const qs = [[.05, 'Bad luck (1 in 20)'], [.25, 'Below average (1 in 4)'], [.5, 'Middle run'], [.75, 'Above average (1 in 4)'], [.95, 'Good luck (1 in 20)']];
+  $('#mc-tbl').innerHTML = `<table class="grid"><thead><tr><th></th><th class="num">Ending balance</th><th class="num">Profit</th><th class="num">Max drawdown</th></tr></thead><tbody>${qs.map(([q, k]) => { const e = mcPct(r.ends, q); return `<tr${q === .5 ? ' class="hl"' : ''}><td>${k}</td><td class="num">${fmtUsd(e, false)}</td><td class="num ${cls(e - bal)}">${fmtUsd(e - bal)}</td><td class="num neg">-${fmtUsd(mcPct(r.mdd, 1 - q), false)}</td></tr>`; }).join('')}</tbody></table>`;
 }
 function shiftCal(d) { const [y, m] = calMonth.split('-').map(Number), x = new Date(Date.UTC(y, m - 1 + d, 1)); calMonth = x.toISOString().slice(0, 7); renderAnalytics(); }
 
@@ -4622,7 +4731,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-13-125';
+const BUILD = '2026-12-14-126';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5653,6 +5762,9 @@ for (const id of ['#sl-f', '#sl-u', '#rr-sl']) { $(id).addEventListener('input',
 $('#rr-k').addEventListener('change', renderAnalytics);
 $('#rr-k').addEventListener('input', renderAnalytics);
 $('#mc-form').addEventListener('submit', e => { e.preventDefault(); runMC(); });
+$('#mc-refill').addEventListener('click', () => { $('#mc-risk').value = ''; mcFill(); runMC(); });
+$('#mc-mode').addEventListener('change', () => runMC());
+$('#mc-size').addEventListener('change', () => { $('#mc-risk').value = ''; mcRiskDefault(); runMC(); });
 $('#ns-form').addEventListener('submit', e => {
   e.preventDefault();
   const syms = $$('#ns-syms input:checked').map(i => i.value); if (!syms.length) { toast('Pick at least one instrument.'); return; }
