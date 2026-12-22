@@ -4511,7 +4511,7 @@ function renderLT() {
     : `<div class="empty" style="padding:18px">${L.trades.length ? 'No trades match these filters.' : 'No live trades yet. Press <b>+ Add trade</b> at the top to log your first one.'}</div>`;
   const nt = (L.noTrade || []).slice().sort((a, b) => a.day < b.day ? 1 : -1);   // 2026-11-29: live no-trade days (notes, no trade, not in the stats)
   $('#lt-nt').hidden = !nt.length;
-  $('#lt-nt').innerHTML = nt.length ? `<div class="nt-row"><b>No-trade days (${nt.length})</b></div>` + nt.map(x => `<div class="nt-row"><b>${fmtDay(x.day)}</b><p>${x.notes ? notesHtml(x.notes.replace(/\n*Whole idea together:[\s\S]*$/, '')) : '<span class="mut">No notes.</span>'}</p><button class="btn" data-journal="${x.id}">Edit notes</button><button class="btn" data-ltday="${x.day}">${x.snaps ? '📷 ' : ''}See day</button></div>`).join('') : '';
+  $('#lt-nt').innerHTML = nt.length ? `<div class="nt-row"><b>No-trade days (${nt.length})</b></div>` + nt.map(x => `<div class="nt-row"><b>${fmtDay(x.day)}${ltTagList(x.tags).map(g => ` <span class="pill n">${esc(g)}</span>`).join('')}</b><p>${x.notes ? notesHtml(x.notes.replace(/\n*Whole idea together:[\s\S]*$/, '')) : '<span class="mut">No notes.</span>'}</p><button class="btn" data-journal="${x.id}">Edit notes</button><button class="btn" data-ltday="${x.day}">${x.snaps ? '📷 ' : ''}See day</button></div>`).join('') : '';
 }
 
 /* Live trades: breakdowns (times, days, sessions, RR, setups...) */
@@ -4622,7 +4622,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-16-126';
+const BUILD = '2026-12-22-127';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
@@ -5199,7 +5199,7 @@ async function jfixCheck() {
   const k = jkGet(); if (!k || !store || location.protocol === 'file:') return;
   const d = await jkDerive(k).catch(() => null);
   // <id>-2.bin: fixes only this build understands (e.g. adding a whole live trade), so an older copy of the app can't use one up
-  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin', d.id + '-14.bin']) await jfixFile(k, f);   // -14.bin: build -125 (swap a backtest trade's picture for one you sent Claude)   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
+  if (d) for (const f of [d.id + '.bin', d.id + '-2.bin', d.id + '-3.bin', d.id + '-4.bin', d.id + '-5.bin', d.id + '-6.bin', d.id + '-7.bin', d.id + '-8.bin', d.id + '-9.bin', d.id + '-10.bin', d.id + '-11.bin', d.id + '-12.bin', d.id + '-13.bin', d.id + '-14.bin', d.id + '-15.bin']) await jfixFile(k, f);   // -15.bin: build -127 (live no-trade day with tags, e.g. NY AM + Very good)   // -14.bin: build -125 (swap a backtest trade's picture for one you sent Claude)   // -13.bin: build -111 (correct a live trade's fields, e.g. exit time)   // -12.bin: build -108 (put back a trade Claude took out by mistake)   // -11.bin: build -107 (add a live no-trade day with notes and pictures);   // -10.bin: build -105 (a backtest trade becomes a no-trade day, its pictures kept on that day); -9.bin: build -104 (turn a backtest trade into a no-trade day); -8.bin: build -103 (move notes from the next-trade idea onto a trade); -7.bin: build -101 (add live trade tags to your list); -3.bin: needs build -95 (live trade pictures); -4.bin: build -98 (remove chart screenshots); -5.bin: build -99 (remove an empty no-trade day); -6.bin: build -100 (delete a backtest trade)
   fadedLine(); learnLine(); htfLine();
 }
 async function jfixFile(k, file) {
@@ -5263,9 +5263,9 @@ async function jfixFile(k, file) {
         const L = se.noTrade = se.noTrade || []; let nt = L.find(z => z.day === o.day);
         if (!nt) { nt = { id: 'N' + uid(), day: o.day, t: t.closeT, m: 1, notes: t.notes || '', said: t.said || '' }; L.push(nt); L.sort((a, b) => a.day < b.day ? -1 : 1); }
         if (tjTrade === t) { tjTrade = null; $('#tjournal').hidden = true; } renderLive(); drawOverlays(); ok++; continue; }
-      if (o.kind === 'addlivent') {   // 2026-11-29: Claude adds a live no-trade day you described (notes + chart pictures); never over one you already have for that day
+      if (o.kind === 'addlivent') {   // 2026-12-22: may carry tags (sent in -15.bin so older builds never see it)   // 2026-11-29: Claude adds a live no-trade day you described (notes + chart pictures); never over one you already have for that day
         const L = LIVE(), N = o.nt, A = L.noTrade = L.noTrade || []; if (!N || !N.id || !N.day || A.some(z => z.id === N.id || z.day === N.day)) { skip.push('addlivent ' + (N && N.day)); continue; }
-        const x = { id: N.id, day: N.day, t: N.t, m: 1, notes: N.notes || '', said: N.said || '', snaps: 0 }, pics = (o.pics || []).filter(Boolean);
+        const x = { id: N.id, day: N.day, t: N.t, m: 1, notes: N.notes || '', said: N.said || '', snaps: 0, ...(N.tags ? { tags: String(N.tags) } : {}) }, pics = (o.pics || []).filter(Boolean);
         if (pics.length) { x.snapId = 'P' + N.id; for (const img of pics) { await shotPut(snapKey(x, x.snaps), img); x.snaps++; } }
         A.push(x); A.sort((a, b) => a.day < b.day ? -1 : 1); if (view === 'live') renderLT(); ok++; continue; }
       if (o.kind === 'liveset') {   // 2026-11-30: change fields of a live trade you asked Claude to correct (e.g. exit time), only if they still read what Claude expects
