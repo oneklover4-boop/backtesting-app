@@ -768,15 +768,16 @@ body.notpl .jt-help { display: none; }
             <option value="3600">1H</option>
           </select>
           <input type="range" id="speed" min="1" max="20" value="4" title="Play speed: how many steps per second when you press Play" aria-label="Play speed"><span class="spd" id="speed-v">4/s</span>
-          <button class="ibtn" id="b-jump" title="Jump forward" aria-label="Jump forward"><svg viewBox="0 0 18 18"><path d="M3 12a6 6 0 0 1 11-3.5M14 4v4.5h-4.5"/></svg></button>
+          <button class="ibtn" id="b-jump" title="Jump forward or back" aria-label="Jump forward or back"><svg viewBox="0 0 18 18"><path d="M3 12a6 6 0 0 1 11-3.5M14 4v4.5h-4.5"/></svg></button>
           <div class="pop" id="jump-pop" hidden>
             <div class="opts">
               <button data-jump="570">Next New York open (09:30)</button>
               <button data-jump="180">Next London open (03:00)</button>
               <button data-jump="1200">Next Asia open (20:00)</button>
               <button data-jump="1080">Next day open (18:00)</button>
+              <button id="b-back-ny">Go back to the last New York open (09:30)</button>
             </div>
-            <div class="mh">Or jump to a date</div>
+            <div class="mh">Or jump to a date (forward or back)</div>
             <div class="row"><input type="date" class="ctl" id="jump-date" aria-label="Jump to date" style="flex:1"><button class="btn primary" id="b-jumpdate">Go</button></div>
           </div>
         </div>
@@ -3160,6 +3161,21 @@ function stepBar() {
   advanceTo(sess, D.t[j]); afterAdvance(false);
 }
 const JUMPNAME = { 570: 'New York open', 180: 'London open', 1200: 'Asia open', 1080: 'day open' };
+/* 2026-12-28 (user): go back in replay, e.g. after jumping a day by mistake. Never back past a trade you already took (trades stay exactly as they were) */
+function goBack(target) {
+  const sess = S();
+  if (sess.positions.length || sess.orders.length) { toast('Close your open trade and cancel your orders first, then go back.'); return; }
+  const last = sess.trades.reduce((m, t) => Math.max(m, t.closeT || t.openT || 0), 0);
+  if (target < last) { toast('You can\'t go back before your last trade (' + fmtT(last) + ' ET). Your trades stay as they are.'); return; }
+  if (target < sess.startT) { toast('That is before this session starts.'); return; }
+  stopPlay(); sess.cursorT = target; openSession(sess.id); try { vnNewSession(true); } catch (e) {}
+  toast('Went back to ' + fmtT(target) + ' ET.');
+}
+$('#b-back-ny').addEventListener('click', () => { closeMenus(); const sess = S(), sym = activeSym(), T = DATA[sym].t;
+  let cand = Math.floor(sess.cursorT / 86400) * 86400 + 570 * 60; if (cand > sess.cursorT) cand -= 86400;
+  for (let k = 0; k < 40; k++) { const j = idxAtOrBefore(sym, cand - 1) + 1;
+    if (j < T.length && T[j] - cand < 4 * 3600 && T[j] - 1 < sess.cursorT) { goBack(T[j] - 1); return; } cand -= 86400; }
+  toast('No earlier New York open in the data.'); });
 function jumpTo(mins) {
   const sess = S(), sym = activeSym(), T = DATA[sym].t;
   let cand = Math.floor(sess.cursorT / 86400) * 86400 + mins * 60; if (cand <= sess.cursorT) cand += 86400;
@@ -4210,7 +4226,7 @@ window.addEventListener('resize', () => { renderFavbar(); renderSelbars(); });
 $('#b-jumpdate').addEventListener('click', () => {
   const v = $('#jump-date').value; if (!v) { toast('Pick a date first.'); return; }
   const sess = S(), target = Date.parse(v + 'T09:29:00Z') / 1000;
-  if (target <= sess.cursorT) { toast('Replay only moves forward. To start earlier, create a new session with that start date.'); return; }
+  if (target <= sess.cursorT) { closeMenus(); goBack(target); return; }
   closeMenus(); stopPlay(); advanceTo(sess, target); afterAdvance(true); toast('Jumped to ' + fmtT(target) + ' ET.');
 });
 function quick(side) {
@@ -4622,7 +4638,7 @@ $('#lt-mic').addEventListener('click', async () => {
   ltRec = L; L.dest = ltDraft ? { k: 'live', id: ltDraft.id } : null; $('#lt-mic').classList.add('rec'); $('#lt-mic span').textContent = 'Stop and sort notes'; $('#lt-live').textContent = 'Listening… talk about the trade.';
 });
 /* Keep the app up to date: Safari and the Home Screen app can hold on to an old copy, so check for a newer one when the app opens or comes back */
-const BUILD = '2026-12-28-129';
+const BUILD = '2026-12-28-130';
 async function checkUpdate() {
   if (location.protocol === 'file:') return;
   if (vrec || rec || ltRec || recBusy.size) return;   // never reload while you're talking or your words are being written down
